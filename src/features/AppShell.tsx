@@ -1,0 +1,453 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { DEEPSEEK_MODELS, type DeepSeekModelOptionId } from '../core/constants';
+import {
+  detectProviderFromApiKey,
+  getConfiguredApiKey,
+} from '../core/deepseek/client';
+import { ChatPanel } from './chat/ChatPanel';
+import { DeleteSessionButton } from './session/DeleteSessionButton';
+import { SessionInfo } from './session/SessionInfo';
+import { useSession } from './SessionProvider';
+import { TracePanel } from './trace/TracePanel';
+
+export function AppShell(): React.ReactElement {
+  const {
+    apiKeyOverride,
+    setApiKeyOverride,
+    selectedModel,
+    setSelectedModel,
+    messages,
+  } = useSession();
+
+  const [showKeyModal, setShowKeyModal] = useState<boolean>(false);
+  const [showEvalModal, setShowEvalModal] = useState<boolean>(false);
+  const [draftKey, setDraftKey] = useState<string>(apiKeyOverride);
+  const [uiTheme, setUiTheme] = useState<'light' | 'dark'>(() => {
+    try {
+      return localStorage.getItem('tabula_ui_theme') === 'dark' ? 'dark' : 'light';
+    } catch {
+      return 'light';
+    }
+  });
+  const keyFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', uiTheme);
+    try {
+      localStorage.setItem('tabula_ui_theme', uiTheme);
+    } catch {
+      // ignore storage errors
+    }
+    window.dispatchEvent(new CustomEvent('tabula-theme-change', { detail: uiTheme }));
+  }, [uiTheme]);
+
+  const toggleTheme = useCallback((): void => {
+    setUiTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
+  }, []);
+
+  const effectiveKey = getConfiguredApiKey(apiKeyOverride);
+  const hasValidKey =
+    effectiveKey.length > 0 && effectiveKey !== 'sk-your-deepseek-api-key-here';
+  const detectedProvider = detectProviderFromApiKey(draftKey || effectiveKey);
+
+  const completedTurns = messages.filter(
+    (m) => m.role === 'assistant' && !m.isStreaming && m.content.trim().length > 0
+  ).length;
+
+  const handleSaveKey = useCallback((): void => {
+    setApiKeyOverride(draftKey.trim());
+    setShowKeyModal(false);
+  }, [draftKey, setApiKeyOverride]);
+
+  const handleKeyFileUpload = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>): Promise<void> => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+
+      const text = await file.text();
+      const match = text.match(/(?:sk-or-v1-|sk-|gsk_|AIza|AQ\.)[a-zA-Z0-9._-]+/);
+      const extracted = match ? match[0] : text.trim();
+      setDraftKey(extracted);
+      setApiKeyOverride(extracted);
+      setShowKeyModal(false);
+    },
+    [setApiKeyOverride]
+  );
+
+  return (
+    <div
+      style={{
+        height: '100dvh',
+        width: '100vw',
+        overflow: 'hidden',
+        display: 'flex',
+        flexDirection: 'column',
+        backgroundColor: 'var(--bg-app)',
+        color: 'var(--text-primary)',
+      }}
+    >
+      <header
+        style={{
+          height: '52px',
+          padding: '0 20px',
+          backgroundColor: 'var(--bg-card)',
+          borderBottom: '1px solid var(--border-light)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexShrink: 0,
+          position: 'relative',
+          zIndex: 50,
+        }}
+      >
+        {/* Left: Brand + Active File */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="#2563eb"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <rect x="3" y="3" width="18" height="18" rx="2" />
+              <path d="M3 9h18M9 21V9" />
+            </svg>
+            <span
+              style={{
+                fontWeight: 700,
+                fontSize: '14.5px',
+                color: 'var(--text-primary)',
+                letterSpacing: '-0.02em',
+              }}
+            >
+              Tabula
+            </span>
+          </div>
+          <SessionInfo />
+        </div>
+
+        {/* Right: Theme Switcher, Audit, Mode, API, Reset */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          {/* Light / Dark Theme Toggle Button */}
+          <button
+            type="button"
+            onClick={toggleTheme}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '5px 10px',
+              borderRadius: '6px',
+              border: '1px solid var(--border-strong)',
+              backgroundColor: 'var(--bg-card)',
+              color: 'var(--text-secondary)',
+              fontSize: '12px',
+              fontWeight: 500,
+              cursor: 'pointer',
+            }}
+            title={
+              uiTheme === 'light'
+                ? 'Ubah ke tampilan Hitam (Gelap)'
+                : 'Ubah ke tampilan Putih (Terang)'
+            }
+          >
+            {uiTheme === 'light' ? (
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+              </svg>
+            ) : (
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <circle cx="12" cy="12" r="5" />
+                <path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42" />
+              </svg>
+            )}
+            <span>{uiTheme === 'light' ? 'Hitam' : 'Putih'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowEvalModal(true)}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '5px 11px',
+              borderRadius: '6px',
+              border: '1px solid var(--border-strong)',
+              backgroundColor: 'var(--bg-card)',
+              color: 'var(--text-secondary)',
+              fontSize: '12px',
+              fontWeight: 500,
+              cursor: 'pointer',
+            }}
+            title="Panel Audit Performa, Keamanan Privasi & Akurasi Sistem"
+          >
+            <span>
+              Audit Sistem {completedTurns > 0 ? `(${completedTurns})` : ''}
+            </span>
+          </button>
+
+          {/* Segmented Mode Selector */}
+          <div
+            style={{
+              display: 'inline-flex',
+              gap: '2px',
+              padding: '2px',
+              borderRadius: '6px',
+              backgroundColor: 'var(--bg-subtle)',
+              border: '1px solid var(--border-light)',
+            }}
+          >
+            {DEEPSEEK_MODELS.map((m) => {
+              const active = selectedModel === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setSelectedModel(m.id as DeepSeekModelOptionId)}
+                  style={{
+                    padding: '4px 10px',
+                    borderRadius: '4px',
+                    border: 'none',
+                    backgroundColor: active ? 'var(--bg-card)' : 'transparent',
+                    color: active ? 'var(--text-primary)' : 'var(--text-muted)',
+                    fontSize: '12px',
+                    fontWeight: active ? 600 : 500,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {m.id === 'deepseek-v4-flash' ? 'Cepat' : 'Lengkap'}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* API Connection Button */}
+          <button
+            type="button"
+            onClick={() => {
+              setDraftKey(apiKeyOverride);
+              setShowKeyModal((prev) => !prev);
+            }}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '5px 11px',
+              borderRadius: '6px',
+              border: '1px solid var(--border-strong)',
+              backgroundColor: 'var(--bg-card)',
+              color: 'var(--text-secondary)',
+              fontSize: '12px',
+              fontWeight: 500,
+              cursor: 'pointer',
+            }}
+            title={
+              hasValidKey
+                ? `Koneksi API Aktif (${detectedProvider})`
+                : 'Atur kunci koneksi layanan bahasa'
+            }
+          >
+            <span
+              style={{
+                width: '7px',
+                height: '7px',
+                borderRadius: '999px',
+                backgroundColor: hasValidKey ? '#16a34a' : '#d97706',
+              }}
+            />
+            {hasValidKey ? 'Koneksi Aktif' : 'Pengaturan API'}
+          </button>
+
+          <DeleteSessionButton />
+        </div>
+
+        {/* API Key Popover Modal */}
+        {showKeyModal && (
+          <div
+            style={{
+              position: 'absolute',
+              top: '56px',
+              right: '20px',
+              width: '360px',
+              padding: '16px',
+              borderRadius: '10px',
+              backgroundColor: 'var(--bg-card)',
+              border: '1px solid var(--border-strong)',
+              boxShadow: '0 10px 25px rgba(0, 0, 0, 0.2)',
+              zIndex: 100,
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                marginBottom: '6px',
+              }}
+            >
+              <span
+                style={{
+                  fontSize: '13px',
+                  fontWeight: 600,
+                  color: 'var(--text-primary)',
+                }}
+              >
+                Konfigurasi Koneksi API
+              </span>
+              <span
+                style={{
+                  fontSize: '10.5px',
+                  padding: '2px 7px',
+                  borderRadius: '4px',
+                  backgroundColor: 'var(--bg-subtle)',
+                  color: 'var(--text-secondary)',
+                  fontWeight: 600,
+                  textTransform: 'uppercase',
+                }}
+              >
+                {detectedProvider}
+              </span>
+            </div>
+            <div
+              style={{
+                fontSize: '12px',
+                color: 'var(--text-muted)',
+                marginBottom: '10px',
+                lineHeight: 1.45,
+              }}
+            >
+              Mendukung kunci koneksi Google Gemini, Groq, DeepSeek, atau OpenRouter.
+            </div>
+
+            <input
+              type="password"
+              value={draftKey}
+              onChange={(e) => setDraftKey(e.target.value)}
+              placeholder="Masukkan API Key..."
+              style={{
+                width: '100%',
+                padding: '8px 10px',
+                borderRadius: '6px',
+                border: '1px solid var(--border-strong)',
+                backgroundColor: 'var(--bg-muted)',
+                color: 'var(--text-primary)',
+                fontSize: '12.5px',
+                marginBottom: '12px',
+                outline: 'none',
+              }}
+            />
+
+            <input
+              ref={keyFileInputRef}
+              type="file"
+              accept=".txt,.env,.key"
+              onChange={(e) => {
+                void handleKeyFileUpload(e);
+              }}
+              style={{ display: 'none' }}
+            />
+
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '8px',
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => keyFileInputRef.current?.click()}
+                style={{
+                  padding: '6px 10px',
+                  borderRadius: '6px',
+                  border: '1px solid var(--border-strong)',
+                  backgroundColor: 'var(--bg-card)',
+                  color: 'var(--text-secondary)',
+                  fontSize: '11.5px',
+                  fontWeight: 500,
+                  cursor: 'pointer',
+                }}
+              >
+                Muat dari File
+              </button>
+
+              <div style={{ display: 'flex', gap: '6px' }}>
+                <button
+                  type="button"
+                  onClick={() => setShowKeyModal(false)}
+                  style={{
+                    padding: '6px 10px',
+                    borderRadius: '6px',
+                    border: '1px solid var(--border-strong)',
+                    backgroundColor: 'var(--bg-card)',
+                    color: 'var(--text-muted)',
+                    fontSize: '11.5px',
+                    cursor: 'pointer',
+                  }}
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveKey}
+                  style={{
+                    padding: '6px 12px',
+                    borderRadius: '6px',
+                    border: 'none',
+                    backgroundColor: '#2563eb',
+                    color: '#ffffff',
+                    fontSize: '11.5px',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Simpan
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </header>
+
+      <main
+        style={{
+          flex: 1,
+          minHeight: 0,
+          display: 'flex',
+          overflow: 'hidden',
+        }}
+      >
+        <ChatPanel />
+        <TracePanel
+          isOpen={showEvalModal}
+          onClose={() => setShowEvalModal(false)}
+        />
+      </main>
+    </div>
+  );
+}

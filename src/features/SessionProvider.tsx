@@ -1,0 +1,959 @@
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
+import { runAgentTurn } from '../core/agent/runAgentTurn';
+import { buildStandardizedBenchmarkSuite } from '../core/agent/systemPrompt';
+import {
+  buildBenchmarkRows,
+  computeTurnTelemetry,
+  createTraceBuffer,
+  formatBenchmarkRowsAsCsv,
+  formatReproducibleMarkdownReport,
+  type TraceBuffer,
+} from '../core/agent/trace';
+import type { DeepSeekModelOptionId } from '../core/constants';
+import {
+  loadStoredApiKey,
+  loadStoredModelId,
+  saveStoredApiKey,
+  saveStoredModelId,
+} from '../core/deepseek/client';
+import { closeDuckDB } from '../core/duckdb/closeDuckDB';
+import {
+  cleanTableAutomatically,
+  dropTableCleanBackup,
+  hasTableCleanBackup,
+  restoreTableFromBackup,
+  type AutoCleanResult,
+} from '../core/duckdb/cleanTable';
+import { ingestCSV, quoteIdent } from '../core/duckdb/ingestCSV';
+import { ingestExcel } from '../core/duckdb/ingestExcel';
+import {
+  clearRememberedFilesInMemory,
+  initDuckDB,
+  rememberUploadedFileInMemory,
+} from '../core/duckdb/initDuckDB';
+import { listTables } from '../core/duckdb/listTables';
+import { normalizeScalarValue } from '../core/duckdb/runSQL';
+import { createSampleCsvFile } from '../core/duckdb/sampleDataset';
+import { downloadChartsAsExcelWorkbook } from '../core/parsing/extractMermaidBlocks';
+import { clearQualityAuditCache } from '../core/profiling/auditQuality';
+import { clearProfileCache, profileTable } from '../core/profiling/profileTable';
+import type {
+  AblationConfig,
+  ChatMessage,
+  DuckDBSession,
+  ExplainQueryPlanArgs,
+  RunSqlArgs,
+  TableSchema,
+  TableSummaryInfo,
+  ToolCallTrace,
+  UploadMetadata,
+} from '../core/types';
+
+export interface SessionContextValue {
+  dbSession: DuckDBSession | null;
+  isDbReady: boolean;
+  dbInitError: string | null;
+  uploadMetadata: UploadMetadata | null;
+  tables: TableSummaryInfo[];
+  tableSchemas: TableSchema[];
+  isUploading: boolean;
+  uploadError: string | null;
+  messages: ChatMessage[];
+  isStreaming: boolean;
+  queuedPrompts: string[];
+  removeQueuedPrompt: (index: number) => void;
+  clearQueuedPrompts: () => void;
+  isRunningBenchmarkSuite: boolean;
+  benchmarkProgressLabel: string | null;
+  traces: ToolCallTrace[];
+  hasExportedTrace: boolean;
+  apiKeyOverride: string;
+  setApiKeyOverride: (key: string) => void;
+  selectedModel: DeepSeekModelOptionId;
+  setSelectedModel: (model: DeepSeekModelOptionId) => void;
+  ablationConfig: AblationConfig;
+  setAblationConfig: React.Dispatch<React.SetStateAction<AblationConfig>>;
+  uploadFile: (file: File) => Promise<void>;
+  loadSampleDataset: () => Promise<void>;
+  isCleaningTable: boolean;
+  canUndoClean: boolean;
+  lastCleanResult: AutoCleanResult | null;
+  autoCleanActiveTable: () => Promise<AutoCleanResult | null>;
+  undoAutoCleanTable: () => Promise<void>;
+  removeTable: (tableName?: string) => Promise<void>;
+  downloadTableCsv: (tableName?: string) => Promise<void>;
+  downloadTableWithChartsExcel: (tableName?: string, chartCodes?: string[]) => Promise<void>;
+  sendMessage: (content: string) => Promise<void>;
+  runAutomatedBenchmarkSuite: () => Promise<void>;
+  abortGeneration: () => void;
+  exportTraceJson: () => void;
+  exportBenchmarkCsv: () => void;
+  exportReproducibleMarkdown: () => void;
+  deleteSession: () => Promise<void>;
+}
+
+const SessionContext = createContext<SessionContextValue | null>(null);
+
+export interface SessionProviderProps {
+  children: React.ReactNode;
+}
+
+export function SessionProvider({ children }: SessionProviderProps): React.ReactElement {
+  const [dbSession, setDbSession] = useState<DuckDBSession | null>(null);
+  const [isDbReady, setIsDbReady] = useState<boolean>(false);
+  const [dbInitError, setDbInitError] = useState<string | null>(null);
+
+  const [uploadMetadata, setUploadMetadata] = useState<UploadMetadata | null>(null);
+  const [tables, setTables] = useState<TableSummaryInfo[]>([]);
+  const [tableSchemas, setTableSchemas] = useState<TableSchema[]>([]);
+  const [isUploading, setIsUploading] = useState<boolean>(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [isCleaningTable, setIsCleaningTable] = useState<boolean>(false);
+  const [canUndoClean, setCanUndoClean] = useState<boolean>(false);
+  const [lastCleanResult, setLastCleanResult] = useState<AutoCleanResult | null>(null);
+
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [isStreaming, setIsStreaming] = useState<boolean>(false);
+  const [queuedPrompts, setQueuedPrompts] = useState<string[]>([]);
+  const [isRunningBenchmarkSuite, setIsRunningBenchmarkSuite] = useState<boolean>(false);
+  const [benchmarkProgressLabel, setBenchmarkProgressLabel] = useState<string | null>(null);
+  const [traces, setTraces] = useState<ToolCallTrace[]>([]);
+  const [hasExportedTrace, setHasExportedTrace] = useState<boolean>(false);
+
+  const [apiKeyOverride, setApiKeyState] = useState<string>(() => loadStoredApiKey());
+  const [selectedModel, setSelectedModelState] = useState<DeepSeekModelOptionId>(() =>
+    loadStoredModelId()
+  );
+  const [ablationConfig, setAblationConfig] = useState<AblationConfig>({
+    statisticalSketching: true,
+    selfHealingSQL: true,
+    closedLoopFaithfulness: true,
+  });
+  const [sessionEpoch, setSessionEpoch] = useState<number>(0);
+
+  const traceBufferRef = useRef<TraceBuffer>(createTraceBuffer());
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const benchmarkAbortRef = useRef<boolean>(false);
+  const promptQueueRef = useRef<string[]>([]);
+  const isProcessingQueueRef = useRef<boolean>(false);
+  const dbSessionRef = useRef<DuckDBSession | null>(null);
+  const messagesRef = useRef<ChatMessage[]>([]);
+  messagesRef.current = messages;
+
+  const removeQueuedPrompt = useCallback((index: number): void => {
+    promptQueueRef.current = promptQueueRef.current.filter((_, idx) => idx !== index);
+    setQueuedPrompts([...promptQueueRef.current]);
+  }, []);
+
+  const clearQueuedPrompts = useCallback((): void => {
+    promptQueueRef.current = [];
+    setQueuedPrompts([]);
+  }, []);
+
+  const setApiKeyOverride = useCallback((key: string): void => {
+    setApiKeyState(key);
+    saveStoredApiKey(key);
+  }, []);
+
+  const setSelectedModel = useCallback((model: DeepSeekModelOptionId): void => {
+    setSelectedModelState(model);
+    saveStoredModelId(model);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    setIsDbReady(false);
+    setDbInitError(null);
+
+    initDuckDB()
+      .then(async (session) => {
+        if (cancelled) {
+          return;
+        }
+        dbSessionRef.current = session;
+        setDbSession(session);
+
+        const existingTables = await listTables(session);
+        if (!cancelled && existingTables.length > 0) {
+          setTables(existingTables);
+          setUploadMetadata((prev) =>
+            prev ?? {
+              fileName: existingTables.map((t) => t.tableName).join(', '),
+              fileSize: 0,
+              uploadedAt: new Date().toISOString(),
+              tables: existingTables,
+            }
+          );
+        }
+
+        if (!cancelled) {
+          setIsDbReady(true);
+        }
+      })
+      .catch((err: unknown) => {
+        if (cancelled) {
+          return;
+        }
+        const message = err instanceof Error ? err.message : String(err);
+        setDbInitError(message);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionEpoch]);
+
+  useEffect(() => {
+    if (!dbSession || tables.length === 0) {
+      setTableSchemas([]);
+      return;
+    }
+
+    let cancelled = false;
+
+    async function loadSchemas(currentSession: DuckDBSession): Promise<void> {
+      try {
+        const profiles: TableSchema[] = [];
+        for (const t of tables) {
+          const schema = await profileTable(currentSession, t.tableName);
+          if (cancelled) {
+            return;
+          }
+          profiles.push(schema);
+        }
+        const firstTable = tables[0]?.tableName;
+        const backupExists = firstTable
+          ? await hasTableCleanBackup(currentSession, firstTable)
+          : false;
+        if (!cancelled) {
+          setTableSchemas(profiles);
+          setCanUndoClean(backupExists);
+        }
+      } catch {
+        // Ignore background refresh error if session was closed
+      }
+    }
+
+    void loadSchemas(dbSession);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [dbSession, tables]);
+
+  const uploadFile = useCallback(
+    async (file: File): Promise<void> => {
+      if (!dbSession) {
+        setUploadError('Data engine is still starting up, please wait a moment...');
+        return;
+      }
+
+      setIsUploading(true);
+      setUploadError(null);
+
+      try {
+        const lowerName = file.name.toLowerCase();
+        if (lowerName.endsWith('.csv')) {
+          await ingestCSV(dbSession, file);
+        } else if (lowerName.endsWith('.xlsx') || lowerName.endsWith('.xls')) {
+          await ingestExcel(dbSession, file);
+        } else {
+          throw new Error('Unsupported file format. Please drop a .csv or .xlsx file.');
+        }
+
+        rememberUploadedFileInMemory(file);
+
+        const allTables = await listTables(dbSession);
+        for (const t of allTables) {
+          await dropTableCleanBackup(dbSession, t.tableName);
+        }
+        setCanUndoClean(false);
+        setLastCleanResult(null);
+        setTables(allTables);
+        setUploadMetadata({
+          fileName: file.name,
+          fileSize: file.size,
+          uploadedAt: new Date().toISOString(),
+          tables: allTables,
+        });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        setUploadError(message);
+      } finally {
+        setIsUploading(false);
+      }
+    },
+    [dbSession]
+  );
+
+  const loadSampleDataset = useCallback(async (): Promise<void> => {
+    const sampleFile = createSampleCsvFile();
+    await uploadFile(sampleFile);
+  }, [uploadFile]);
+
+  const autoCleanActiveTable = useCallback(async (): Promise<AutoCleanResult | null> => {
+    const activeSchema = tableSchemas[0];
+    if (!dbSession || !activeSchema) {
+      return null;
+    }
+
+    setIsCleaningTable(true);
+    setUploadError(null);
+    try {
+      const result = await cleanTableAutomatically(dbSession, activeSchema);
+      const updatedTables = await listTables(dbSession);
+      const refreshedProfiles: TableSchema[] = [];
+      for (const t of updatedTables) {
+        refreshedProfiles.push(await profileTable(dbSession, t.tableName));
+      }
+      setTables(updatedTables);
+      setTableSchemas(refreshedProfiles);
+      setCanUndoClean(true);
+      setLastCleanResult(result);
+      setUploadMetadata((prev) =>
+        prev
+          ? {
+              ...prev,
+              tables: updatedTables,
+            }
+          : null
+      );
+      return result;
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      setUploadError(`Gagal merapikan data otomatis: ${message}`);
+      return null;
+    } finally {
+      setIsCleaningTable(false);
+    }
+  }, [dbSession, tableSchemas]);
+
+  const undoAutoCleanTable = useCallback(async (): Promise<void> => {
+    const activeTableName = tables[0]?.tableName;
+    if (!dbSession || !activeTableName) {
+      return;
+    }
+
+    setIsCleaningTable(true);
+    setUploadError(null);
+    try {
+      const restored = await restoreTableFromBackup(dbSession, activeTableName);
+      if (restored) {
+        const updatedTables = await listTables(dbSession);
+        const refreshedProfiles: TableSchema[] = [];
+        for (const t of updatedTables) {
+          refreshedProfiles.push(await profileTable(dbSession, t.tableName));
+        }
+        setTables(updatedTables);
+        setTableSchemas(refreshedProfiles);
+        setCanUndoClean(false);
+        setLastCleanResult(null);
+        setUploadMetadata((prev) =>
+          prev
+            ? {
+                ...prev,
+                tables: updatedTables,
+              }
+            : null
+        );
+      }
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      setUploadError(`Gagal mengembalikan data semula: ${message}`);
+    } finally {
+      setIsCleaningTable(false);
+    }
+  }, [dbSession, tables]);
+
+  const removeTable = useCallback(
+    async (targetTableName?: string): Promise<void> => {
+      if (!dbSession) {
+        return;
+      }
+      try {
+        if (targetTableName) {
+          await dbSession.conn.query(`DROP TABLE IF EXISTS ${quoteIdent(targetTableName)};`);
+          await dropTableCleanBackup(dbSession, targetTableName);
+        } else {
+          for (const t of tables) {
+            await dbSession.conn.query(`DROP TABLE IF EXISTS ${quoteIdent(t.tableName)};`);
+            await dropTableCleanBackup(dbSession, t.tableName);
+          }
+        }
+        clearProfileCache();
+        clearQualityAuditCache();
+
+        const remainingTables = await listTables(dbSession);
+        setTables(remainingTables);
+
+        if (remainingTables.length === 0) {
+          clearRememberedFilesInMemory();
+          setTableSchemas([]);
+          setCanUndoClean(false);
+          setLastCleanResult(null);
+          setUploadMetadata(null);
+          setUploadError(null);
+        } else {
+          setUploadMetadata((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  fileName: remainingTables.map((t) => t.tableName).join(', '),
+                  tables: remainingTables,
+                }
+              : null
+          );
+        }
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        setUploadError(message);
+      }
+    },
+    [dbSession, tables]
+  );
+
+  const downloadTableCsv = useCallback(
+    async (targetTableName?: string): Promise<void> => {
+      const tableToExport = targetTableName ?? tables[0]?.tableName;
+      if (!dbSession || !tableToExport) {
+        return;
+      }
+
+      try {
+        const tmpFileName = `__export_${tableToExport}_${Date.now()}.csv`;
+        let blob: Blob;
+
+        try {
+          await dbSession.conn.query(
+            `COPY ${quoteIdent(tableToExport)} TO '${tmpFileName}' (HEADER, DELIMITER ',');`
+          );
+          const buffer = await dbSession.db.copyFileToBuffer(tmpFileName);
+          await dbSession.db.dropFile(tmpFileName).catch(() => {});
+          blob = new Blob([buffer], { type: 'text/csv;charset=utf-8;' });
+        } catch {
+          const arrowRes = await dbSession.conn.query(
+            `SELECT * FROM ${quoteIdent(tableToExport)};`
+          );
+          const rows = arrowRes.toArray() as Array<Record<string, unknown>>;
+          const firstRow = rows[0];
+          const headers = firstRow ? Object.keys(firstRow) : [];
+          const escapeCell = (val: unknown): string => {
+            if (val === null || val === undefined) return '';
+            const str = String(val);
+            if (/[",\r\n]/.test(str)) {
+              return `"${str.replace(/"/g, '""')}"`;
+            }
+            return str;
+          };
+          const lines = [headers.map(escapeCell).join(',')];
+          for (const row of rows) {
+            lines.push(headers.map((h) => escapeCell(row[h])).join(','));
+          }
+          blob = new Blob([lines.join('\r\n')], {
+            type: 'text/csv;charset=utf-8;',
+          });
+        }
+
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = `${tableToExport}.csv`;
+        document.body.appendChild(anchor);
+        anchor.click();
+        document.body.removeChild(anchor);
+        URL.revokeObjectURL(url);
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        setUploadError(`Failed to export CSV: ${message}`);
+      }
+    },
+    [dbSession, tables]
+  );
+
+  const downloadTableWithChartsExcel = useCallback(
+    async (targetTableName?: string, chartCodes: string[] = []): Promise<void> => {
+      const tableToExport = targetTableName ?? tables[0]?.tableName;
+      if (!dbSession || !tableToExport) {
+        if (chartCodes.length > 0) {
+          downloadChartsAsExcelWorkbook(chartCodes);
+        }
+        return;
+      }
+
+      try {
+        const arrowRes = await dbSession.conn.query(
+          `SELECT * FROM ${quoteIdent(tableToExport)} LIMIT 100000;`
+        );
+        const rawRows = arrowRes.toArray() as Array<Record<string, unknown>>;
+        const normalizedRows = rawRows.map((row) => {
+          const obj: Record<string, unknown> = {};
+          for (const [k, v] of Object.entries(row)) {
+            obj[k] = normalizeScalarValue(v);
+          }
+          return obj;
+        });
+
+        downloadChartsAsExcelWorkbook(
+          chartCodes,
+          chartCodes.length > 0
+            ? `${tableToExport}_lengkap_dan_grafik.xlsx`
+            : `${tableToExport}_bersih.xlsx`,
+          normalizedRows,
+          tableToExport
+        );
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        setUploadError(`Failed to export Excel workbook: ${message}`);
+      }
+    },
+    [dbSession, tables]
+  );
+
+  const abortGeneration = useCallback((): void => {
+    benchmarkAbortRef.current = true;
+    setIsRunningBenchmarkSuite(false);
+    setBenchmarkProgressLabel(null);
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    setIsStreaming(false);
+  }, []);
+
+  const executeSinglePrompt = useCallback(
+    async (content: string): Promise<void> => {
+      const trimmed = content.trim();
+      if (!trimmed || !dbSession) {
+        return;
+      }
+
+      const turnStartMs = performance.now();
+      const turnTracesCollected: ToolCallTrace[] = [];
+      const rawDatasetBytes = uploadMetadata?.fileSize ?? 0;
+      const activeAblationSnapshot: AblationConfig = { ...ablationConfig };
+
+      const userMessage: ChatMessage = {
+        id: `msg_user_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        role: 'user',
+        content: trimmed,
+        createdAt: new Date().toISOString(),
+      };
+
+      const assistantId = `msg_assistant_${Date.now() + 1}_${Math.random().toString(36).slice(2, 6)}`;
+      const placeholderAssistant: ChatMessage = {
+        id: assistantId,
+        role: 'assistant',
+        content: '',
+        createdAt: new Date().toISOString(),
+        modelId: selectedModel,
+        isStreaming: true,
+        activeToolStatus: 'Thinking...',
+        traces: [],
+      };
+
+      const conversationForTurn = [...messagesRef.current, userMessage];
+      const initialTurnMessages = [...conversationForTurn, placeholderAssistant];
+      messagesRef.current = initialTurnMessages;
+      setMessages(initialTurnMessages);
+      setIsStreaming(true);
+
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      try {
+        await runAgentTurn({
+          session: dbSession,
+          messages: conversationForTurn,
+          ablationConfig: activeAblationSnapshot,
+          traceBuffer: traceBufferRef.current,
+          abortSignal: controller.signal,
+          apiKeyOverride,
+          modelIdOverride: selectedModel,
+          onEvent: (event) => {
+            if (event.type === 'tool-start') {
+              let statusLabel = 'Analyzing your data...';
+              if (event.toolName === 'inspect_schema') {
+                statusLabel = 'Reading dataset columns & summary statistics...';
+              } else if (event.toolName === 'run_sql') {
+                statusLabel = `Calculating data breakdown: ${(event.args as RunSqlArgs).sql?.slice(0, 60) ?? ''}...`;
+              } else if (event.toolName === 'audit_data_quality') {
+                statusLabel =
+                  'Checking data completeness, duplicates & unusual outlier values...';
+              } else if (event.toolName === 'analyze_correlations') {
+                statusLabel =
+                  'Finding strongest relationships and key factors...';
+              } else if (event.toolName === 'test_hypothesis') {
+                statusLabel =
+                  'Comparing groups to find significant differences...';
+              } else if (event.toolName === 'explain_query_plan') {
+                statusLabel = `Inspecting query steps: ${(event.args as ExplainQueryPlanArgs).sql?.slice(0, 56) ?? ''}...`;
+              }
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === assistantId
+                    ? { ...m, activeToolStatus: statusLabel }
+                    : m
+                )
+              );
+            } else if (event.type === 'tool-call') {
+              turnTracesCollected.push(event.trace);
+              setTraces(traceBufferRef.current.list());
+              setHasExportedTrace(false);
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === assistantId
+                    ? {
+                        ...m,
+                        activeToolStatus: event.trace.isError
+                          ? 'Auto-adjusting data query...'
+                          : 'Preparing insights & next steps...',
+                        traces: [...(m.traces ?? []), event.trace],
+                      }
+                    : m
+                )
+              );
+            } else if (event.type === 'text-delta') {
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === assistantId
+                    ? {
+                        ...m,
+                        activeToolStatus: undefined,
+                        content: m.content + event.textDelta,
+                      }
+                    : m
+                )
+              );
+            } else if (event.type === 'faithfulness-repair') {
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === assistantId
+                    ? {
+                        ...m,
+                        activeToolStatus: `Closed-Loop Faithfulness Repair: auto-correcting ${event.unverifiedCount} unverified number(s) (initial score ${event.preScorePercent}%)...`,
+                      }
+                    : m
+                )
+              );
+            } else if (event.type === 'text-replace') {
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === assistantId
+                    ? {
+                        ...m,
+                        activeToolStatus: undefined,
+                        content: event.fullText,
+                      }
+                    : m
+                )
+              );
+            } else if (event.type === 'finish') {
+              const totalLatencyMs = Math.round(performance.now() - turnStartMs);
+              const telemetry = computeTurnTelemetry({
+                modelId: selectedModel,
+                totalLatencyMs,
+                turnTraces: turnTracesCollected,
+                rawDatasetBytes,
+                userPromptText: trimmed,
+                ablationConfig: activeAblationSnapshot,
+                faithfulnessAutoCorrected: event.faithfulnessAutoCorrected,
+                preCorrectionFaithfulnessPercent:
+                  event.preCorrectionFaithfulnessPercent,
+              });
+
+              setMessages((prev) => {
+                const updated = prev.map((m) =>
+                  m.id === assistantId
+                    ? {
+                        ...m,
+                        content: event.fullText,
+                        isStreaming: false,
+                        activeToolStatus: undefined,
+                        telemetry,
+                      }
+                    : m
+                );
+                messagesRef.current = updated;
+                return updated;
+              });
+
+              // Refresh table list & schemas if SQL created/altered any tables or columns
+              if (
+                turnTracesCollected.some((t) => t.toolName === 'run_sql') &&
+                dbSession
+              ) {
+                listTables(dbSession)
+                  .then((updatedTables) => {
+                    if (updatedTables.length > 0) {
+                      setTables(updatedTables);
+                    }
+                  })
+                  .catch(() => {
+                    // Ignore refresh error
+                  });
+              }
+            } else if (event.type === 'error') {
+              setMessages((prev) => {
+                const updated = prev.map((m) =>
+                  m.id === assistantId
+                    ? {
+                        ...m,
+                        isStreaming: false,
+                        activeToolStatus: undefined,
+                        error: event.error,
+                      }
+                    : m
+                );
+                messagesRef.current = updated;
+                return updated;
+              });
+            }
+          },
+        });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        setMessages((prev) => {
+          const updated = prev.map((m) =>
+            m.id === assistantId
+              ? {
+                  ...m,
+                  isStreaming: false,
+                  activeToolStatus: undefined,
+                  error: message,
+                }
+              : m
+          );
+          messagesRef.current = updated;
+          return updated;
+        });
+      } finally {
+        abortControllerRef.current = null;
+        setIsStreaming(false);
+      }
+    },
+    [
+      ablationConfig,
+      apiKeyOverride,
+      dbSession,
+      selectedModel,
+      uploadMetadata?.fileSize,
+    ]
+  );
+
+  const sendMessage = useCallback(
+    async (content: string): Promise<void> => {
+      const trimmed = content.trim();
+      if (!trimmed) {
+        return;
+      }
+
+      // If currently streaming or running a queue/benchmark, enqueue the prompt for automatic execution next!
+      if (isProcessingQueueRef.current || isStreaming || isRunningBenchmarkSuite) {
+        promptQueueRef.current = [...promptQueueRef.current, trimmed];
+        setQueuedPrompts([...promptQueueRef.current]);
+        return;
+      }
+
+      isProcessingQueueRef.current = true;
+      benchmarkAbortRef.current = false;
+
+      try {
+        await executeSinglePrompt(trimmed);
+
+        while (promptQueueRef.current.length > 0 && !benchmarkAbortRef.current) {
+          const nextPrompt = promptQueueRef.current[0];
+          promptQueueRef.current = promptQueueRef.current.slice(1);
+          setQueuedPrompts([...promptQueueRef.current]);
+          if (nextPrompt) {
+            await executeSinglePrompt(nextPrompt);
+          }
+        }
+      } finally {
+        isProcessingQueueRef.current = false;
+      }
+    },
+    [executeSinglePrompt, isRunningBenchmarkSuite, isStreaming]
+  );
+
+  const runAutomatedBenchmarkSuite = useCallback(async (): Promise<void> => {
+    if (!dbSession || tables.length === 0 || isStreaming || isRunningBenchmarkSuite) {
+      return;
+    }
+
+    const suite = buildStandardizedBenchmarkSuite(tableSchemas);
+    benchmarkAbortRef.current = false;
+    setIsRunningBenchmarkSuite(true);
+
+    try {
+      for (let i = 0; i < suite.length; i += 1) {
+        if (benchmarkAbortRef.current) {
+          break;
+        }
+        const task = suite[i];
+        if (!task) continue;
+        setBenchmarkProgressLabel(
+          `Running Task ${i + 1}/${suite.length} (${task.level}: ${task.title})...`
+        );
+        await executeSinglePrompt(task.prompt);
+      }
+    } finally {
+      setIsRunningBenchmarkSuite(false);
+      setBenchmarkProgressLabel(null);
+    }
+  }, [dbSession, executeSinglePrompt, isRunningBenchmarkSuite, isStreaming, tableSchemas, tables.length]);
+
+  const exportTraceJson = useCallback((): void => {
+    const benchmarkRows = buildBenchmarkRows(messages);
+    const jsonString = JSON.stringify(
+      {
+        exportedAt: new Date().toISOString(),
+        dataset: uploadMetadata?.fileName ?? 'unknown',
+        datasetSizeBytes: uploadMetadata?.fileSize ?? 0,
+        activeAblationConfig: ablationConfig,
+        benchmarkSummary: benchmarkRows,
+        rawToolTraces: traceBufferRef.current.list(),
+      },
+      null,
+      2
+    );
+    const blob = new Blob([jsonString], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `log-audit-sistem-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+    URL.revokeObjectURL(url);
+    setHasExportedTrace(true);
+  }, [ablationConfig, messages, uploadMetadata]);
+
+  const exportBenchmarkCsv = useCallback((): void => {
+    const benchmarkRows = buildBenchmarkRows(messages);
+    const csvString = formatBenchmarkRowsAsCsv(benchmarkRows);
+    const blob = new Blob([csvString], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `metrik-performa-sistem-${new Date().toISOString().replace(/[:.]/g, '-')}.csv`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+    URL.revokeObjectURL(url);
+    setHasExportedTrace(true);
+  }, [messages]);
+
+  const exportReproducibleMarkdown = useCallback((): void => {
+    const mdString = formatReproducibleMarkdownReport({
+      messages,
+      datasetName: uploadMetadata?.fileName ?? 'dataset',
+      datasetSizeBytes: uploadMetadata?.fileSize ?? 0,
+      ablationConfig,
+    });
+    const blob = new Blob([mdString], { type: 'text/markdown;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `laporan-riwayat-analisis-${new Date().toISOString().replace(/[:.]/g, '-')}.md`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+    URL.revokeObjectURL(url);
+    setHasExportedTrace(true);
+  }, [ablationConfig, messages, uploadMetadata]);
+
+  const deleteSession = useCallback(async (): Promise<void> => {
+    benchmarkAbortRef.current = true;
+    setIsRunningBenchmarkSuite(false);
+    setBenchmarkProgressLabel(null);
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+
+    const activeSession = dbSessionRef.current;
+    dbSessionRef.current = null;
+    setDbSession(null);
+    setIsDbReady(false);
+
+    await closeDuckDB(activeSession);
+
+    traceBufferRef.current.clear();
+    promptQueueRef.current = [];
+    setQueuedPrompts([]);
+    setTraces([]);
+    setHasExportedTrace(false);
+    setMessages([]);
+    setUploadMetadata(null);
+    setTables([]);
+    setTableSchemas([]);
+    setCanUndoClean(false);
+    setLastCleanResult(null);
+    setIsCleaningTable(false);
+    setUploadError(null);
+    setIsUploading(false);
+    setIsStreaming(false);
+
+    setSessionEpoch((prev) => prev + 1);
+  }, []);
+
+  const value: SessionContextValue = {
+    dbSession,
+    isDbReady,
+    dbInitError,
+    uploadMetadata,
+    tables,
+    tableSchemas,
+    isUploading,
+    uploadError,
+    messages,
+    isStreaming,
+    queuedPrompts,
+    removeQueuedPrompt,
+    clearQueuedPrompts,
+    isRunningBenchmarkSuite,
+    benchmarkProgressLabel,
+    traces,
+    hasExportedTrace,
+    apiKeyOverride,
+    setApiKeyOverride,
+    selectedModel,
+    setSelectedModel,
+    ablationConfig,
+    setAblationConfig,
+    uploadFile,
+    loadSampleDataset,
+    isCleaningTable,
+    canUndoClean,
+    lastCleanResult,
+    autoCleanActiveTable,
+    undoAutoCleanTable,
+    removeTable,
+    downloadTableCsv,
+    downloadTableWithChartsExcel,
+    sendMessage,
+    runAutomatedBenchmarkSuite,
+    abortGeneration,
+    exportTraceJson,
+    exportBenchmarkCsv,
+    exportReproducibleMarkdown,
+    deleteSession,
+  };
+
+  return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
+}
+
+export function useSession(): SessionContextValue {
+  const ctx = useContext(SessionContext);
+  if (!ctx) {
+    throw new Error('useSession must be used within a SessionProvider.');
+  }
+  return ctx;
+}

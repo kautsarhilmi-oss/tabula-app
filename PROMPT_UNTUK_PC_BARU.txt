@@ -1,0 +1,31 @@
+====================================================================
+CARA PAKAI DI PC BARU:
+1. Buka folder "auto-analysis" di Antigravity pada PC baru Anda.
+2. Copy seluruh teks di bawah garis ini, lalu Paste ke kolom chat Antigravity di PC baru Anda.
+====================================================================
+
+Halo Antigravity, saya sedang melanjutkan proyek Tesis S2/S3 dan publikasi Jurnal Q1 (Scopus) saya di PC baru ini.
+
+Judul Tesis Saya:
+"Arsitektur Hibrida Large Language Model dan In-Browser Database untuk Analisis Data Tabular Terproteksi Privasi dengan Verifikasi Numerik Otomatis"
+
+Tolong lakukan 3 hal ini terlebih dahulu agar konteks kita 100% tersambung kembali seperti di PC sebelumnya:
+1. Baca file `PANDUAN_TESIS_DAN_PINDAH_PC.md`, `package.json`, `src/core/types.ts`, `src/core/agent/systemPrompt.ts`, `src/core/agent/localSynthesis.ts`, `src/core/parsing/verifyFaithfulness.ts`, `src/core/agent/trace.ts`, dan `src/features/chat/MessageBubble.tsx` di workspace ini.
+2. Jika folder backup histori chat (`24914c85-1644-4b23-b830-1712d4125d13`) ada di direktori ini atau di `.gemini/antigravity/brain`, baca juga ringkasan di `.system_generated/logs/transcript.jsonl`.
+3. Jalankan server development (`npm install` jika belum ada `node_modules`, lalu `npm run dev`) agar aplikasi web kita aktif di localhost.
+
+Ringkasan Arsitektur & Fitur yang Sudah Kita Bangun Sebelumnya:
+- Stack: React 18 + TypeScript + Vite + `@duckdb/duckdb-wasm` (100% komputasi analitik lokal di RAM browser) + Multi-Provider LLM (Google Gemini 3.x / Flash-Lite fallback di `.env`, Groq, DeepSeek).
+- Novelty 1 (Privacy-Preserving Zero-Row Statistical Sketching): Ekstraksi vektor 1-pass di DuckDB-WASM untuk `skewness`, `IQR`, `distributionShape`, Normalized Shannon Entropy H in [0,1], serta Automated PII/Quasi-Identifier Shield (`isPiiProtected`) yang menyamarkan kolom sensitif di memori lokal (100% Zero Raw-Row Exposure ke Cloud LLM).
+- Novelty 2 (3-Tier Deterministic Numerical Faithfulness Verification & Closed-Loop Auto-Repair): Tier-1 Scale-Adaptive Direct SQL Match, Tier-2 First-Order Algebraic Closure (selisih, penjumlahan, komplemen persentase), dan Tier-3 Semantic Polarity & Statistical Significance Contradiction Guard, ditambah Closed-Loop Repair otomatis.
+- Novelty 3 (Inferential & Reproducibility Rigor): Welch's two-sample t-test, Cohen's d effect size, Benjamini-Hochberg FDR q-value correction, Automated Simpson's Paradox & Subgroup Confounding Detector, serta 32-bit FNV-1a Deterministic Provenance Hash.
+- Universal 4-Role AI Data Workbench: 4 kartu peran terstandarisasi (Data Analyst: Statistik & Uji H0; Data Scientist: Model Prediksi ML & Selection Matrix; Data Engineer: Audit Hygiene Score, 1.5xIQR Outlier & Pipeline ETL; Admin & Eksekutif: Rekapitulasi, 10 Baris Prioritas & Laporan BOD) lengkap dengan penjelasan ilmiah "Pakai Apa, Kenapa, & Sehingga Apa?".
+- UI & Ekspor Akademik:
+  * Klik badge `🔒 100% Private` membuka Forensic Privacy & Hybrid Computational Offloading Inspector (beserta preview payload sketsa ke LLM).
+  * Klik badge `✓ Verified` membuka 3-Tier Numerical Verification Audit Inspector.
+  * Tombol `🎓 Unduh Bab 4 (.md)` dan `📐 Copy LaTeX` di setiap pesan analisis.
+  * Auto-attach download file Excel Multi-Sheet (`.xlsx` berisi Sheet Data Utama + Sheet Tabel & Visual Bar Grafik) dan `.csv` setiap kali membuat grafik/chart.
+  * Asynchronous Prompt Queue (bisa mengetik dan mengantrikan prompt berikutnya saat AI sedang streaming).
+  * Auto-cleaner notasi matematika LaTeX ke simbol Unicode bersih di `MarkdownText.tsx`.
+
+Setelah membaca file-file tersebut dan menyalakan server, beri tahu saya bahwa kamu sudah siap melanjutkan!

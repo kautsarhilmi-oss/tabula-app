@@ -1,0 +1,35 @@
+1. Introduction & Prompt
+
+Introduction
+
+This project is a browser-local, single-session data analysis agent. The user uploads a CSV or Excel file; the file is ingested into DuckDB-WASM entirely in the browser (no server, no upload to any cloud, no persistence). A DeepSeek-powered agent is then given a small set of tools — inspect_schema, run_sql, and structured output for Mermaid charts and data tables — and holds a conversation with the user about the data. The agent never "reads" the raw rows into its context; it queries DuckDB via SQL and reasons over schema summaries and result sets. When the session is deleted, the DuckDB instance is closed, all React state is cleared, and nothing remains on disk. The purpose is a thesis-grade, reproducible, hallucination-resistant analytics agent whose every action (tool call, SQL, result) is observable and auditable within the session.
+
+Prompt (to feed the agent)
+
+Build a React + TypeScript + Vite single-page app called data-agent. It runs fully in the browser; no backend, no Docker, no Python, no Vercel cloud services.
+
+Core behavior
+
+· User uploads a .csv or .xlsx file. The file is ingested into DuckDB-WASM in the browser. Each Excel sheet becomes a table; a CSV becomes one table.
+· No persistence: disable IndexedDB/DuckDB persistence. Session data lives only in React state and in-memory DuckDB.
+· A chat UI lets the user converse with a DeepSeek-powered agent. The agent has tools: inspect_schema (returns column names, types, sample rows, and per-column profile: null count, distinct count, min/max for numerics), and run_sql (executes DuckDB SQL, returns up to 200 rows as JSON, with a row-count summary).
+· The agent must always call inspect_schema before writing SQL. It must never invent column names.
+· The agent can emit Mermaid diagrams inside a mermaid fenced code block and tabular output inside a table fenced code block (JSON array of row objects). The frontend renders Mermaid lazily via React.lazy + Suspense and renders tables with a React component.
+· A "Delete session" button unmounts the workspace, calls db.close() on the DuckDB instance, clears all state, and aborts in-flight requests via AbortController.
+· A collapsible in-memory "trace" panel shows every tool call: tool name, arguments, result summary. It is exportable as JSON before the session is deleted. It is never persisted.
+
+Folder structure (strict)
+
+· src/core/ — all .ts files. No JSX, no React. Pure logic: DuckDB init/teardown, ingestion, schema profiling, tool definitions and implementations, DeepSeek client wiring, prompt strings, types.
+· src/features/ — all .tsx files. React components only. May import from src/core/, never the reverse.
+
+Constraints
+
+· TypeScript everywhere. No any in exported signatures.
+· DuckDB via @duckdb/duckdb-wasm. Ingestion via the same package's read_csv_auto for CSV; for Excel use an npm parser (e.g. xlsx) and load parsed rows into DuckDB as a table.
+· DeepSeek via the AI SDK (@ai-sdk/deepseek) using streamText with tools and a multi-step loop.
+· Mermaid loaded via React.lazy — not in the main bundle, not in a Web Worker (it needs DOM).
+· useMemo for schema profile computation and table row rendering. Async queries use useEffect + state, not useMemo.
+· Single session only. No localStorage, no sessionStorage, no IndexedDB.
+
+Produce every file explicitly with its full path. Every component and every core module gets its own file. Do not collapse unrelated logic into a single file.

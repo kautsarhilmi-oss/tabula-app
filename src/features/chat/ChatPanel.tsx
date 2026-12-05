@@ -1,0 +1,1340 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { buildSchemaBasedSuggestions } from '../../core/agent/systemPrompt';
+import { fetchTablePreviewPage } from '../../core/duckdb/previewTable';
+import type { RowObject } from '../../core/types';
+import { useSession } from '../SessionProvider';
+import { ChatInput } from './ChatInput';
+import { MessageBubble } from './MessageBubble';
+import { parseSuggestionBadge } from './MessageRenderer';
+
+const PREVIEW_PAGE_SIZE = 50;
+
+export function ChatPanel(): React.ReactElement {
+  const {
+    dbSession,
+    messages,
+    sendMessage,
+    abortGeneration,
+    isStreaming,
+    isDbReady,
+    isUploading,
+    tables,
+    tableSchemas,
+    uploadFile,
+    loadSampleDataset,
+    isCleaningTable,
+    canUndoClean,
+    lastCleanResult,
+    autoCleanActiveTable,
+    undoAutoCleanTable,
+    downloadTableCsv,
+    downloadTableWithChartsExcel,
+  } = useSession();
+
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const emptyFileInputRef = useRef<HTMLInputElement | null>(null);
+  const isNearBottomRef = useRef<boolean>(true);
+  const prevMessageCountRef = useRef<number>(0);
+  const [showScrollToBottom, setShowScrollToBottom] = useState<boolean>(false);
+  const [isDraggingPage, setIsDraggingPage] = useState<boolean>(false);
+  const [showSchemaExplorer, setShowSchemaExplorer] = useState<boolean>(false);
+  const [showDataPreview, setShowDataPreview] = useState<boolean>(false);
+  const [columnSearch, setColumnSearch] = useState<string>('');
+
+  // Excel-like live data preview state
+  const [previewRows, setPreviewRows] = useState<RowObject[]>([]);
+  const [previewTotalMatched, setPreviewTotalMatched] = useState<number>(0);
+  const [previewPage, setPreviewPage] = useState<number>(0);
+  const [previewSearch, setPreviewSearch] = useState<string>('');
+  const [previewSortCol, setPreviewSortCol] = useState<string | null>(null);
+  const [previewSortDir, setPreviewSortDir] = useState<'asc' | 'desc'>('asc');
+  const [isPreviewLoading, setIsPreviewLoading] = useState<boolean>(false);
+
+  const schemaSuggestions = useMemo<string[]>(
+    () => buildSchemaBasedSuggestions(tableSchemas),
+    [tableSchemas]
+  );
+
+  const primarySchema = tableSchemas[0];
+
+  const intelligenceBrief = useMemo(() => {
+    if (!primarySchema || primarySchema.columns.length === 0) {
+      return null;
+    }
+
+    const totalRows = primarySchema.rowCount;
+    const totalCols = primarySchema.columns.length;
+    const nullCols = primarySchema.columns.filter((c) => c.nullCount > 0);
+    const completeColsCount = totalCols - nullCols.length;
+    const totalCells = Math.max(1, totalRows * totalCols);
+    const totalNullCells = nullCols.reduce((acc, c) => acc + c.nullCount, 0);
+    const completenessPct = Number(
+      (((totalCells - totalNullCells) / totalCells) * 100).toFixed(2)
+    );
+
+    const skewedCols = primarySchema.columns.filter((c) => {
+      if (
+        c.mean === null ||
+        c.median === null ||
+        c.stdDev === null ||
+        c.stdDev <= 0 ||
+        c.name.toLowerCase() === 'id' ||
+        c.name.toLowerCase().endsWith('_id')
+      ) {
+        return false;
+      }
+      const skewRatio = Math.abs(c.mean - c.median) / c.stdDev;
+      return skewRatio >= 0.32;
+    });
+
+    const targetCol =
+      primarySchema.columns.find((c) =>
+        /satisfaction|target|churn|outcome|label|status|survived|default/i.test(
+          c.name
+        )
+      ) ??
+      primarySchema.columns.find(
+        (c) =>
+          c.topCategories &&
+          c.topCategories.length >= 2 &&
+          c.topCategories.length <= 5
+      );
+
+    return {
+      tableName: primarySchema.tableName,
+      totalRows,
+      totalCols,
+      duplicateRowCount: primarySchema.duplicateRowCount ?? 0,
+      totalNullCells,
+      completeColsCount,
+      completenessPct,
+      nullCols,
+      skewedCols,
+      targetCol,
+    };
+  }, [primarySchema]);
+
+  const filteredColumns = useMemo(() => {
+    if (!primarySchema) return [];
+    const q = columnSearch.trim().toLowerCase();
+    if (!q) return primarySchema.columns;
+    return primarySchema.columns.filter(
+      (c) =>
+        c.name.toLowerCase().includes(q) || c.type.toLowerCase().includes(q)
+    );
+  }, [columnSearch, primarySchema]);
+
+  // Reset pagination when table or search changes
+  useEffect(() => {
+    setPreviewPage(0);
+  }, [primarySchema?.tableName, previewSearch, previewSortCol, previewSortDir]);
+
+  // Fetch paginated rows from DuckDB whenever Lihat Isi Tabel is open
+  useEffect(() => {
+    if (!showDataPreview || !dbSession || !primarySchema) {
+      return;
+    }
+
+    let cancelled = false;
+    setIsPreviewLoading(true);
+
+    fetchTablePreviewPage({
+      session: dbSession,
+      tableName: primarySchema.tableName,
+      columns: primarySchema.columns,
+      limit: PREVIEW_PAGE_SIZE,
+      offset: previewPage * PREVIEW_PAGE_SIZE,
+      searchQuery: previewSearch,
+      sortColumn: previewSortCol,
+      sortDirection: previewSortDir,
+    })
+      .then((res) => {
+        if (!cancelled) {
+          setPreviewRows(res.rows);
+          setPreviewTotalMatched(res.totalMatched);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setPreviewRows(primarySchema.sampleRows);
+          setPreviewTotalMatched(primarySchema.rowCount);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsPreviewLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    dbSession,
+    primarySchema,
+    primarySchema?.rowCount,
+    previewPage,
+    previewSearch,
+    previewSortCol,
+    previewSortDir,
+    showDataPreview,
+  ]);
+
+  const handleTogglePreviewSort = useCallback(
+    (colName: string): void => {
+      if (previewSortCol === colName) {
+        setPreviewSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+      } else {
+        setPreviewSortCol(colName);
+        setPreviewSortDir('asc');
+      }
+    },
+    [previewSortCol]
+  );
+
+  const handleScroll = useCallback((): void => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const nearBottom = distanceFromBottom <= 100;
+    isNearBottomRef.current = nearBottom;
+    setShowScrollToBottom(!nearBottom && messages.length > 0);
+  }, [messages.length]);
+
+  const scrollToBottom = useCallback((): void => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    isNearBottomRef.current = true;
+    setShowScrollToBottom(false);
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+  }, []);
+
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+
+    const isNewTurn = messages.length > prevMessageCountRef.current;
+    prevMessageCountRef.current = messages.length;
+
+    if (isNewTurn) {
+      if (isNearBottomRef.current) {
+        el.scrollTop = el.scrollHeight;
+      }
+      return;
+    }
+
+    if (isNearBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [messages]);
+
+  const handleDrop = useCallback(
+    async (e: React.DragEvent<HTMLDivElement>): Promise<void> => {
+      e.preventDefault();
+      e.stopPropagation();
+      setIsDraggingPage(false);
+      if (!isDbReady) {
+        return;
+      }
+      const files = e.dataTransfer.files;
+      if (!files || files.length === 0) {
+        return;
+      }
+      for (let i = 0; i < files.length; i += 1) {
+        const file = files[i];
+        if (file) {
+          await uploadFile(file);
+        }
+      }
+    },
+    [isDbReady, uploadFile]
+  );
+
+  const canChat = isDbReady && tables.length > 0;
+
+  return (
+    <div
+      onDragOver={(e) => {
+        e.preventDefault();
+        setIsDraggingPage(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) {
+          setIsDraggingPage(false);
+        }
+      }}
+      onDrop={(e) => {
+        void handleDrop(e);
+      }}
+      style={{
+        flex: 1,
+        minHeight: 0,
+        display: 'flex',
+        flexDirection: 'column',
+        position: 'relative',
+        overflow: 'hidden',
+        backgroundColor: 'var(--bg-app)',
+      }}
+    >
+      {isDraggingPage && (
+        <div
+          style={{
+            position: 'absolute',
+            inset: '16px',
+            borderRadius: '10px',
+            border: '2px dashed #2563eb',
+            backgroundColor: 'rgba(255, 255, 255, 0.92)',
+            zIndex: 30,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            pointerEvents: 'none',
+          }}
+        >
+          <div style={{ fontSize: '15px', fontWeight: 600, color: 'var(--badge-blue-text)' }}>
+            Lepaskan berkas CSV atau Excel di sini untuk mulai menganalisis
+          </div>
+        </div>
+      )}
+
+      <div
+        ref={scrollContainerRef}
+        onScroll={handleScroll}
+        style={{
+          flex: 1,
+          minHeight: 0,
+          overflowY: 'auto',
+          padding: '24px 20px 32px 20px',
+        }}
+      >
+        <div style={{ maxWidth: '840px', margin: '0 auto' }}>
+          {/* Clean Enterprise Dataset Overview Card */}
+          {intelligenceBrief && (
+            <div
+              style={{
+                marginBottom: '20px',
+                padding: '16px 18px',
+                borderRadius: '10px',
+                backgroundColor: 'var(--bg-card)',
+                border: '1px solid var(--border-light)',
+                boxShadow: '0 1px 3px rgba(15, 23, 42, 0.04)',
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: '8px',
+                  marginBottom: '14px',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <span
+                    style={{
+                      padding: '2px 8px',
+                      borderRadius: '4px',
+                      backgroundColor: 'var(--bg-subtle)',
+                      border: '1px solid var(--border-light)',
+                      color: 'var(--text-secondary)',
+                      fontSize: '11px',
+                      fontWeight: 600,
+                    }}
+                  >
+                    Ringkasan Tabel
+                  </span>
+                  <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text-primary)' }}>
+                    {intelligenceBrief.tableName}
+                  </span>
+                  <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                    {intelligenceBrief.totalRows.toLocaleString()} baris ·{' '}
+                    {intelligenceBrief.totalCols} kolom
+                  </span>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowDataPreview((prev) => {
+                        const next = !prev;
+                        if (next) setShowSchemaExplorer(false);
+                        return next;
+                      });
+                    }}
+                    style={{
+                      padding: '4px 10px',
+                      borderRadius: '6px',
+                      border: showDataPreview
+                        ? '1px solid #2563eb'
+                        : '1px solid var(--border-strong)',
+                      backgroundColor: showDataPreview ? '#2563eb' : 'var(--bg-card)',
+                      color: showDataPreview ? '#ffffff' : 'var(--text-primary)',
+                      fontSize: '11.5px',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {showDataPreview ? 'Tutup Isi Tabel ▲' : 'Lihat Isi Tabel ▼'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowSchemaExplorer((prev) => {
+                        const next = !prev;
+                        if (next) setShowDataPreview(false);
+                        return next;
+                      });
+                    }}
+                    style={{
+                      padding: '4px 10px',
+                      borderRadius: '6px',
+                      border: '1px solid var(--border-strong)',
+                      backgroundColor: showSchemaExplorer ? 'var(--bg-subtle)' : 'var(--bg-card)',
+                      color: 'var(--text-secondary)',
+                      fontSize: '11.5px',
+                      fontWeight: 500,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {showSchemaExplorer
+                      ? 'Sembunyikan Kolom ▲'
+                      : `Struktur ${intelligenceBrief.totalCols} Kolom ▼`}
+                  </button>
+                </div>
+              </div>
+
+              {/* 3 Clean Metric Summary Cards */}
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+                  gap: '10px',
+                }}
+              >
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: '8px',
+                    backgroundColor: 'var(--bg-muted)',
+                    border: '1px solid var(--border-light)',
+                  }}
+                >
+                  <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: '4px' }}>
+                    Kelengkapan Data
+                  </div>
+                  <div style={{ fontSize: '15px', fontWeight: 700, color: 'var(--badge-green-text)' }}>
+                    {intelligenceBrief.completenessPct}% Terisi
+                    {intelligenceBrief.duplicateRowCount > 0
+                      ? ` · ${intelligenceBrief.duplicateRowCount} Duplikat`
+                      : ''}
+                  </div>
+                  <div style={{ fontSize: '11.5px', color: 'var(--text-secondary)', marginTop: '3px' }}>
+                    {intelligenceBrief.nullCols.length === 0
+                      ? 'Seluruh sel terisi tanpa nilai kosong'
+                      : `Nilai kosong: ${intelligenceBrief.nullCols
+                          .slice(0, 2)
+                          .map((c) => `${c.name} (${c.nullCount.toLocaleString()})`)
+                          .join(', ')}`}
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: '8px',
+                    backgroundColor: 'var(--bg-muted)',
+                    border: '1px solid var(--border-light)',
+                  }}
+                >
+                  <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: '4px' }}>
+                    Proporsi Kategori Utama
+                  </div>
+                  {intelligenceBrief.targetCol &&
+                  intelligenceBrief.targetCol.topCategories ? (
+                    <>
+                      <div style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--text-primary)' }}>
+                        {intelligenceBrief.targetCol.name}:{' '}
+                        {intelligenceBrief.targetCol.topCategories
+                          .slice(0, 2)
+                          .map((cat) => `${String(cat.value)} (${cat.percentage}%)`)
+                          .join(' vs ')}
+                      </div>
+                      <div
+                        style={{
+                          marginTop: '7px',
+                          height: '6px',
+                          width: '100%',
+                          borderRadius: '999px',
+                          backgroundColor: 'var(--border-light)',
+                          overflow: 'hidden',
+                          display: 'flex',
+                        }}
+                      >
+                        {intelligenceBrief.targetCol.topCategories
+                          .slice(0, 3)
+                          .map((cat, idx) => (
+                            <div
+                              key={idx}
+                              style={{
+                                width: `${cat.percentage}%`,
+                                backgroundColor:
+                                  idx === 0
+                                    ? '#2563eb'
+                                    : idx === 1
+                                      ? '#0d9488'
+                                      : '#d97706',
+                              }}
+                            />
+                          ))}
+                      </div>
+                    </>
+                  ) : (
+                    <div style={{ fontSize: '12.5px', color: 'var(--text-secondary)' }}>
+                      {intelligenceBrief.completeColsCount} kolom siap dianalisis
+                    </div>
+                  )}
+                </div>
+
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: '8px',
+                    backgroundColor: 'var(--bg-muted)',
+                    border: '1px solid var(--border-light)',
+                  }}
+                >
+                  <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: '4px' }}>
+                    Sebaran & Outlier
+                  </div>
+                  <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--badge-amber-text)' }}>
+                    {intelligenceBrief.skewedCols.length > 0
+                      ? `${intelligenceBrief.skewedCols.length} Kolom Berdistribusi Miring`
+                      : 'Distribusi Normal / Seimbang'}
+                  </div>
+                  <div style={{ fontSize: '11.5px', color: 'var(--text-secondary)', marginTop: '3px' }}>
+                    {intelligenceBrief.skewedCols.length > 0
+                      ? intelligenceBrief.skewedCols
+                          .slice(0, 2)
+                          .map((c) => `${c.name} (rata-rata ${c.mean} vs median ${c.median})`)
+                          .join(', ')
+                      : 'Rata-rata dan nilai tengah seimbang'}
+                  </div>
+                </div>
+              </div>
+
+              {/* 1-Click Auto-Clean & Undo Action Strip */}
+              {(intelligenceBrief.duplicateRowCount > 0 ||
+                intelligenceBrief.totalNullCells > 0 ||
+                canUndoClean) && (
+                <div
+                  style={{
+                    marginTop: '12px',
+                    padding: '10px 12px',
+                    borderRadius: '8px',
+                    backgroundColor:
+                      intelligenceBrief.duplicateRowCount > 0 ||
+                      intelligenceBrief.totalNullCells > 0
+                        ? 'var(--bg-subtle)'
+                        : 'var(--badge-green-bg)',
+                    border: '1px solid var(--border-light)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: '10px',
+                  }}
+                >
+                  {intelligenceBrief.duplicateRowCount > 0 ||
+                  intelligenceBrief.totalNullCells > 0 ? (
+                    <>
+                      <div
+                        style={{
+                          fontSize: '12px',
+                          color: 'var(--text-body)',
+                          lineHeight: 1.45,
+                        }}
+                      >
+                        <strong style={{ color: 'var(--text-primary)' }}>
+                          Perlu dirapikan:
+                        </strong>{' '}
+                        {[
+                          intelligenceBrief.duplicateRowCount > 0
+                            ? `${intelligenceBrief.duplicateRowCount.toLocaleString()} baris ganda`
+                            : null,
+                          intelligenceBrief.totalNullCells > 0
+                            ? `${intelligenceBrief.totalNullCells.toLocaleString()} sel kosong (${intelligenceBrief.nullCols.length} kolom)`
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' dan ')}{' '}
+                        terdeteksi. Sistem dapat menghapus duplikat dan mengisi sel kosong secara otomatis.
+                      </div>
+
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        <button
+                          type="button"
+                          disabled={isCleaningTable || isStreaming}
+                          onClick={() => {
+                            void autoCleanActiveTable();
+                          }}
+                          style={{
+                            padding: '5px 12px',
+                            borderRadius: '6px',
+                            border: '1px solid #2563eb',
+                            backgroundColor: '#2563eb',
+                            color: '#ffffff',
+                            fontSize: '11.5px',
+                            fontWeight: 600,
+                            cursor:
+                              isCleaningTable || isStreaming
+                                ? 'not-allowed'
+                                : 'pointer',
+                            opacity: isCleaningTable || isStreaming ? 0.65 : 1,
+                          }}
+                        >
+                          {isCleaningTable
+                            ? 'Merapikan Data...'
+                            : 'Rapikan Data Otomatis'}
+                        </button>
+
+                        {canUndoClean && (
+                          <button
+                            type="button"
+                            disabled={isCleaningTable || isStreaming}
+                            onClick={() => {
+                              void undoAutoCleanTable();
+                            }}
+                            style={{
+                              padding: '5px 10px',
+                              borderRadius: '6px',
+                              border: '1px solid var(--border-strong)',
+                              backgroundColor: 'var(--bg-card)',
+                              color: 'var(--text-secondary)',
+                              fontSize: '11.5px',
+                              fontWeight: 500,
+                              cursor:
+                                isCleaningTable || isStreaming
+                                  ? 'not-allowed'
+                                  : 'pointer',
+                            }}
+                          >
+                            Kembalikan Semula
+                          </button>
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div
+                        style={{
+                          fontSize: '12px',
+                          color: 'var(--badge-green-text)',
+                          lineHeight: 1.45,
+                        }}
+                      >
+                        <strong>Data berhasil dirapikan:</strong>{' '}
+                        {lastCleanResult
+                          ? [
+                              lastCleanResult.removedDuplicates > 0
+                                ? `${lastCleanResult.removedDuplicates.toLocaleString()} baris ganda dihapus`
+                                : null,
+                              lastCleanResult.filledNullCells > 0
+                                ? `${lastCleanResult.filledNullCells.toLocaleString()} sel kosong diisi otomatis`
+                                : null,
+                            ]
+                              .filter(Boolean)
+                              .join(' & ') || 'Tabel sudah bersih dan siap dianalisis'
+                          : 'Tabel sudah bersih dan siap dianalisis'}
+                        .
+                      </div>
+
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void downloadTableWithChartsExcel(
+                              intelligenceBrief.tableName,
+                              []
+                            );
+                          }}
+                          style={{
+                            padding: '5px 10px',
+                            borderRadius: '6px',
+                            border: '1px solid var(--border-strong)',
+                            backgroundColor: 'var(--bg-card)',
+                            color: 'var(--text-primary)',
+                            fontSize: '11.5px',
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          Unduh Excel (.xlsx)
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void downloadTableCsv(intelligenceBrief.tableName);
+                          }}
+                          style={{
+                            padding: '5px 10px',
+                            borderRadius: '6px',
+                            border: '1px solid var(--border-strong)',
+                            backgroundColor: 'var(--bg-card)',
+                            color: 'var(--text-secondary)',
+                            fontSize: '11.5px',
+                            fontWeight: 500,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          Unduh CSV
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={isCleaningTable || isStreaming}
+                          onClick={() => {
+                            void undoAutoCleanTable();
+                          }}
+                          style={{
+                            padding: '5px 10px',
+                            borderRadius: '6px',
+                            border: '1px solid var(--border-strong)',
+                            backgroundColor: 'var(--bg-card)',
+                            color: 'var(--text-secondary)',
+                            fontSize: '11.5px',
+                            fontWeight: 500,
+                            cursor:
+                              isCleaningTable || isStreaming
+                                ? 'not-allowed'
+                                : 'pointer',
+                          }}
+                        >
+                          Kembalikan Semula
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+
+              {/* Excel-Style Live Data Preview */}
+              {showDataPreview && primarySchema && (
+                <div
+                  style={{
+                    marginTop: '14px',
+                    paddingTop: '12px',
+                    borderTop: '1px solid var(--border-light)',
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      marginBottom: '8px',
+                      gap: '8px',
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-primary)' }}>
+                        Isi Data Tabel ({previewTotalMatched.toLocaleString()} baris)
+                      </span>
+                      <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                        {isPreviewLoading
+                          ? 'Memuat...'
+                          : previewTotalMatched > 0
+                            ? `Menampilkan baris ${(previewPage * PREVIEW_PAGE_SIZE + 1).toLocaleString()}–${Math.min(
+                                (previewPage + 1) * PREVIEW_PAGE_SIZE,
+                                previewTotalMatched
+                              ).toLocaleString()}`
+                            : 'Tidak ada baris yang cocok'}
+                      </span>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                      <input
+                        type="text"
+                        value={previewSearch}
+                        onChange={(e) => setPreviewSearch(e.target.value)}
+                        placeholder="Cari isi data di seluruh baris..."
+                        style={{
+                          padding: '4px 9px',
+                          borderRadius: '6px',
+                          border: '1px solid var(--border-strong)',
+                          backgroundColor: 'var(--bg-card)',
+                          color: 'var(--text-primary)',
+                          fontSize: '11.5px',
+                          width: '215px',
+                          outline: 'none',
+                        }}
+                      />
+
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                        <button
+                          type="button"
+                          disabled={previewPage === 0}
+                          onClick={() => setPreviewPage((p) => Math.max(0, p - 1))}
+                          style={{
+                            padding: '4px 8px',
+                            borderRadius: '5px',
+                            border: '1px solid var(--border-strong)',
+                            backgroundColor: 'var(--bg-card)',
+                            color: previewPage === 0 ? 'var(--text-muted)' : 'var(--text-primary)',
+                            fontSize: '11px',
+                            cursor: previewPage === 0 ? 'not-allowed' : 'pointer',
+                          }}
+                        >
+                          ◀ Sebelumnya
+                        </button>
+                        <button
+                          type="button"
+                          disabled={(previewPage + 1) * PREVIEW_PAGE_SIZE >= previewTotalMatched}
+                          onClick={() => setPreviewPage((p) => p + 1)}
+                          style={{
+                            padding: '4px 8px',
+                            borderRadius: '5px',
+                            border: '1px solid var(--border-strong)',
+                            backgroundColor: 'var(--bg-card)',
+                            color:
+                              (previewPage + 1) * PREVIEW_PAGE_SIZE >= previewTotalMatched
+                                ? 'var(--text-muted)'
+                                : 'var(--text-primary)',
+                            fontSize: '11px',
+                            cursor:
+                              (previewPage + 1) * PREVIEW_PAGE_SIZE >= previewTotalMatched
+                                ? 'not-allowed'
+                                : 'pointer',
+                          }}
+                        >
+                          Berikutnya ▶
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div
+                    style={{
+                      maxHeight: '290px',
+                      overflowY: 'auto',
+                      overflowX: 'auto',
+                      borderRadius: '6px',
+                      border: '1px solid var(--border-light)',
+                      backgroundColor: 'var(--bg-card)',
+                    }}
+                  >
+                    <table
+                      style={{
+                        width: '100%',
+                        borderCollapse: 'collapse',
+                        fontSize: '11.5px',
+                        textAlign: 'left',
+                      }}
+                    >
+                      <thead>
+                        <tr style={{ backgroundColor: 'var(--bg-muted)', position: 'sticky', top: 0, zIndex: 2 }}>
+                          <th
+                            style={{
+                              padding: '7px 10px',
+                              color: 'var(--text-muted)',
+                              borderBottom: '1px solid var(--border-light)',
+                              borderRight: '1px solid var(--border-light)',
+                              width: '46px',
+                              textAlign: 'right',
+                            }}
+                          >
+                            #
+                          </th>
+                          {primarySchema.columns.map((col) => {
+                            const isSorted = previewSortCol === col.name;
+                            return (
+                              <th
+                                key={col.name}
+                                onClick={() => handleTogglePreviewSort(col.name)}
+                                style={{
+                                  padding: '7px 10px',
+                                  color: isSorted ? '#2563eb' : 'var(--text-secondary)',
+                                  borderBottom: '1px solid var(--border-light)',
+                                  fontWeight: 600,
+                                  whiteSpace: 'nowrap',
+                                  cursor: 'pointer',
+                                  userSelect: 'none',
+                                }}
+                                title="Klik untuk mengurutkan kolom ini"
+                              >
+                                {col.name}{' '}
+                                <span style={{ fontSize: '9.5px', opacity: isSorted ? 1 : 0.4 }}>
+                                  {isSorted ? (previewSortDir === 'asc' ? '▲' : '▼') : '⇅'}
+                                </span>
+                              </th>
+                            );
+                          })}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {previewRows.map((row, rIdx) => {
+                          const rowNumber = previewPage * PREVIEW_PAGE_SIZE + rIdx + 1;
+                          return (
+                            <tr
+                              key={rowNumber}
+                              style={{
+                                borderTop: '1px solid var(--border-subtle)',
+                                backgroundColor: rIdx % 2 === 0 ? 'var(--bg-card)' : 'var(--bg-muted)',
+                              }}
+                            >
+                              <td
+                                style={{
+                                  padding: '6px 10px',
+                                  color: 'var(--text-muted)',
+                                  borderRight: '1px solid var(--border-subtle)',
+                                  textAlign: 'right',
+                                  fontVariantNumeric: 'tabular-nums',
+                                }}
+                              >
+                                {rowNumber}
+                              </td>
+                              {primarySchema.columns.map((col) => {
+                                const val = row[col.name];
+                                const isNull = val === null || val === undefined || val === '';
+                                return (
+                                  <td
+                                    key={col.name}
+                                    style={{
+                                      padding: '6px 10px',
+                                      color: isNull ? 'var(--badge-amber-text)' : 'var(--text-body)',
+                                      fontStyle: isNull ? 'italic' : 'normal',
+                                      whiteSpace: 'nowrap',
+                                      fontVariantNumeric:
+                                        typeof val === 'number' ? 'tabular-nums' : 'normal',
+                                    }}
+                                  >
+                                    {isNull
+                                      ? '(kosong)'
+                                      : typeof val === 'number'
+                                        ? Number.isInteger(val)
+                                          ? val.toLocaleString()
+                                          : val.toLocaleString(undefined, { maximumFractionDigits: 4 })
+                                        : String(val)}
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {/* Expandable Column Dictionary */}
+              {showSchemaExplorer && primarySchema && (
+                <div
+                  style={{
+                    marginTop: '14px',
+                    paddingTop: '12px',
+                    borderTop: '1px solid var(--border-light)',
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      marginBottom: '8px',
+                      gap: '8px',
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                      Kamus Kolom & Statistik Dasar
+                    </span>
+                    <input
+                      type="text"
+                      value={columnSearch}
+                      onChange={(e) => setColumnSearch(e.target.value)}
+                      placeholder="Cari nama kolom..."
+                      style={{
+                        padding: '4px 9px',
+                        borderRadius: '6px',
+                        border: '1px solid var(--border-strong)',
+                        backgroundColor: 'var(--bg-card)',
+                        color: 'var(--text-primary)',
+                        fontSize: '11.5px',
+                        width: '210px',
+                        outline: 'none',
+                      }}
+                    />
+                  </div>
+
+                  <div
+                    style={{
+                      maxHeight: '220px',
+                      overflowY: 'auto',
+                      borderRadius: '6px',
+                      border: '1px solid var(--border-light)',
+                      backgroundColor: 'var(--bg-card)',
+                    }}
+                  >
+                    <table
+                      style={{
+                        width: '100%',
+                        borderCollapse: 'collapse',
+                        fontSize: '11.5px',
+                        textAlign: 'left',
+                      }}
+                    >
+                      <thead>
+                        <tr style={{ backgroundColor: 'var(--bg-muted)', position: 'sticky', top: 0 }}>
+                          <th style={{ padding: '7px 10px', color: 'var(--text-secondary)', borderBottom: '1px solid var(--border-light)' }}>Nama Kolom</th>
+                          <th style={{ padding: '7px 10px', color: 'var(--text-secondary)', borderBottom: '1px solid var(--border-light)' }}>Tipe</th>
+                          <th style={{ padding: '7px 10px', color: 'var(--text-secondary)', borderBottom: '1px solid var(--border-light)' }}>Kosong</th>
+                          <th style={{ padding: '7px 10px', color: 'var(--text-secondary)', borderBottom: '1px solid var(--border-light)' }}>Nilai Unik</th>
+                          <th style={{ padding: '7px 10px', color: 'var(--text-secondary)', borderBottom: '1px solid var(--border-light)' }}>
+                            Ringkasan Nilai
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredColumns.map((col) => (
+                          <tr
+                            key={col.name}
+                            style={{ borderTop: '1px solid var(--border-subtle)' }}
+                          >
+                            <td style={{ padding: '6px 10px', fontWeight: 600, color: 'var(--text-primary)' }}>
+                              {col.name}
+                            </td>
+                            <td
+                              style={{
+                                padding: '6px 10px',
+                                color: '#2563eb',
+                                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                                fontSize: '11px',
+                              }}
+                            >
+                              {col.type}
+                            </td>
+                            <td
+                              style={{
+                                padding: '6px 10px',
+                                color: col.nullCount > 0 ? 'var(--badge-amber-text)' : 'var(--badge-green-text)',
+                              }}
+                            >
+                              {col.nullCount > 0 ? col.nullCount.toLocaleString() : '0'}
+                            </td>
+                            <td style={{ padding: '6px 10px', color: 'var(--text-secondary)' }}>
+                              {col.distinctCount.toLocaleString()}
+                            </td>
+                            <td style={{ padding: '6px 10px', color: 'var(--text-secondary)' }}>
+                              {col.mean !== null
+                                ? `Rata-rata: ${col.mean} | Median: ${col.median} | Rentang: ${String(col.min)} s/d ${String(col.max)}`
+                                : col.topCategories && col.topCategories.length > 0
+                                  ? col.topCategories
+                                      .slice(0, 4)
+                                      .map((cat) => `${String(cat.value)} (${cat.percentage}%)`)
+                                      .join(', ')
+                                  : `Contoh: ${col.sample.slice(0, 3).map(String).join(', ')}`}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {messages.length === 0 ? (
+            <div
+              style={{
+                maxWidth: '760px',
+                margin: '28px auto 0 auto',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                textAlign: 'center',
+              }}
+            >
+              {tables.length === 0 ? (
+                <div
+                  style={{
+                    padding: '38px 28px',
+                    borderRadius: '10px',
+                    border: '1px dashed var(--border-strong)',
+                    backgroundColor: 'var(--bg-card)',
+                    width: '100%',
+                  }}
+                >
+                  <input
+                    ref={emptyFileInputRef}
+                    type="file"
+                    accept=".csv,.xlsx,.xls"
+                    multiple
+                    style={{ display: 'none' }}
+                    onChange={(e) => {
+                      const selected = e.target.files;
+                      if (!selected || selected.length === 0) return;
+                      void (async () => {
+                        for (let i = 0; i < selected.length; i += 1) {
+                          const file = selected[i];
+                          if (file) {
+                            await uploadFile(file);
+                          }
+                        }
+                        e.target.value = '';
+                      })();
+                    }}
+                  />
+
+                  <div
+                    style={{
+                      fontSize: '16px',
+                      fontWeight: 600,
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    Belum ada tabel yang dimuat
+                  </div>
+                  <div
+                    style={{
+                      fontSize: '13px',
+                      marginTop: '6px',
+                      color: 'var(--text-muted)',
+                      maxWidth: '520px',
+                      marginInline: 'auto',
+                      lineHeight: 1.5,
+                    }}
+                  >
+                    Pilih berkas Excel (.xlsx) atau CSV dari komputer Anda, tarik berkas langsung ke halaman ini, atau gunakan data contoh untuk mencoba fitur analisis.
+                  </div>
+
+                  <div
+                    style={{
+                      marginTop: '18px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '10px',
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <button
+                      type="button"
+                      disabled={!isDbReady || isUploading}
+                      onClick={() => emptyFileInputRef.current?.click()}
+                      style={{
+                        padding: '8px 16px',
+                        borderRadius: '7px',
+                        border: '1px solid #2563eb',
+                        backgroundColor: '#2563eb',
+                        color: '#ffffff',
+                        fontSize: '12.5px',
+                        fontWeight: 600,
+                        cursor:
+                          !isDbReady || isUploading ? 'not-allowed' : 'pointer',
+                        opacity: !isDbReady || isUploading ? 0.65 : 1,
+                      }}
+                    >
+                      {isUploading ? 'Memuat Tabel...' : 'Pilih Berkas Excel / CSV'}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={!isDbReady || isUploading}
+                      onClick={() => {
+                        void loadSampleDataset();
+                      }}
+                      style={{
+                        padding: '8px 16px',
+                        borderRadius: '7px',
+                        border: '1px solid var(--border-strong)',
+                        backgroundColor: 'var(--bg-subtle)',
+                        color: 'var(--text-primary)',
+                        fontSize: '12.5px',
+                        fontWeight: 600,
+                        cursor:
+                          !isDbReady || isUploading ? 'not-allowed' : 'pointer',
+                        opacity: !isDbReady || isUploading ? 0.65 : 1,
+                      }}
+                    >
+                      Coba dengan Data Contoh
+                    </button>
+                  </div>
+
+                  <div
+                    style={{
+                      marginTop: '14px',
+                      fontSize: '11.5px',
+                      color: 'var(--text-muted)',
+                    }}
+                  >
+                    {!isDbReady
+                      ? 'Menyiapkan mesin pemroses lokal...'
+                      : 'Seluruh baris data diproses lokal di browser perangkat Anda tanpa disimpan ke server.'}
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div
+                    style={{
+                      width: '100%',
+                      textAlign: 'left',
+                      fontSize: '12.5px',
+                      fontWeight: 600,
+                      color: 'var(--text-secondary)',
+                      marginBottom: '10px',
+                    }}
+                  >
+                    Pilih jenis analisis cepat atau tulis pertanyaan di bawah:
+                  </div>
+
+                  {schemaSuggestions.length > 0 && (
+                    <div
+                      style={{
+                        width: '100%',
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+                        gap: '10px',
+                      }}
+                    >
+                      {schemaSuggestions.map((promptText, idx) => {
+                        const item = parseSuggestionBadge(promptText);
+                        return (
+                          <button
+                            key={idx}
+                            type="button"
+                            disabled={!canChat}
+                            onClick={() => {
+                              isNearBottomRef.current = true;
+                              void sendMessage(item.fullPrompt);
+                            }}
+                            style={{
+                              display: 'flex',
+                              flexDirection: 'column',
+                              alignItems: 'flex-start',
+                              justifyContent: 'space-between',
+                              gap: '6px',
+                              width: '100%',
+                              padding: '12px 14px',
+                              borderRadius: '8px',
+                              border: '1px solid var(--border-light)',
+                              backgroundColor: 'var(--bg-card)',
+                              color: 'var(--text-primary)',
+                              fontSize: '12.5px',
+                              textAlign: 'left',
+                              cursor: canChat ? 'pointer' : 'not-allowed',
+                              boxShadow: '0 1px 2px rgba(15, 23, 42, 0.03)',
+                            }}
+                          >
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                width: '100%',
+                              }}
+                            >
+                              <span
+                                style={{
+                                  padding: '2px 7px',
+                                  borderRadius: '4px',
+                                  backgroundColor: item.badgeBg,
+                                  color: item.badgeColor,
+                                  fontSize: '11px',
+                                  fontWeight: 600,
+                                }}
+                              >
+                                {item.category}
+                              </span>
+                              <span style={{ color: 'var(--text-muted)', fontSize: '13px' }}>→</span>
+                            </div>
+                            <span style={{ lineHeight: 1.45, color: 'var(--text-secondary)' }}>
+                              {item.label}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          ) : (
+            <div style={{ paddingBottom: '28px' }}>
+              {messages.map((msg) => (
+                <MessageBubble
+                  key={msg.id}
+                  message={msg}
+                  fallbackSuggestions={schemaSuggestions}
+                  onSelectSuggestion={(promptText) => {
+                    isNearBottomRef.current = true;
+                    void sendMessage(promptText);
+                  }}
+                  canInteract={canChat}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {showScrollToBottom && (
+        <button
+          type="button"
+          onClick={scrollToBottom}
+          title="Ke bagian paling bawah"
+          style={{
+            position: 'absolute',
+            bottom: '128px',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            width: '32px',
+            height: '32px',
+            borderRadius: '999px',
+            border: '1px solid var(--border-strong)',
+            backgroundColor: 'var(--bg-card)',
+            color: 'var(--text-secondary)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            cursor: 'pointer',
+            boxShadow: '0 4px 12px rgba(15, 23, 42, 0.1)',
+            zIndex: 20,
+          }}
+        >
+          ↓
+        </button>
+      )}
+
+      <ChatInput
+        onSend={async (text) => {
+          isNearBottomRef.current = true;
+          await sendMessage(text);
+        }}
+        onStop={abortGeneration}
+        disabled={!canChat}
+        isStreaming={isStreaming}
+      />
+    </div>
+  );
+}
