@@ -599,6 +599,18 @@ export function MessageBubble({
                   Penyaringan Identitas Sensitif (PII):{' '}
                   <strong style={{ color: 'var(--badge-green-text)' }}>Aktif di Browser</strong>
                 </div>
+                {tableSchemas[0] && (
+                  <div style={{ marginTop: '3px', fontSize: '10.5px', color: 'var(--text-muted)' }}>
+                    {(() => {
+                      const piiCols = tableSchemas[0].columns
+                        .filter((c) => c.isPiiProtected)
+                        .map((c) => c.name);
+                      return piiCols.length > 0
+                        ? `Kolom disensor otomatis (${piiCols.length}): ${piiCols.join(', ')} (metode: deteksi pola identitas & rasio nilai unik >85%).`
+                        : 'Tidak ditemukan kolom identitas pribadi berisiko tinggi.';
+                    })()}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -685,6 +697,40 @@ export function MessageBubble({
                 {faithfulnessReport.verifiedCount} dari {faithfulnessReport.totalClaims} angka cocok (
                 {faithfulnessReport.scorePercent}%)
               </span>
+            </div>
+
+            <div
+              style={{
+                padding: '8px 10px',
+                borderRadius: '6px',
+                backgroundColor: 'var(--bg-card)',
+                border: '1px solid var(--border-light)',
+                fontSize: '11px',
+                color: 'var(--text-secondary)',
+                lineHeight: 1.45,
+              }}
+            >
+              {telemetry?.faithfulnessAutoCorrected ? (
+                <>
+                  <strong style={{ color: 'var(--text-primary)' }}>
+                    Mengapa tertulis "(Dikoreksi)"?
+                  </strong>{' '}
+                  Pada draf awal AI, kecocokan angka tercatat{' '}
+                  <strong>{telemetry.preCorrectionFaithfulnessPercent ?? 0}%</strong>. Sistem
+                  menjalankan <em>Closed-Loop Numerical Repair</em> untuk mencocokkan ulang dan
+                  mengoreksi angka yang meleset langsung ke hasil perhitungan SQL tabel asli hingga
+                  mencapai <strong>{faithfulnessReport.scorePercent}%</strong>.
+                </>
+              ) : (
+                <>
+                  <strong style={{ color: 'var(--text-primary)' }}>
+                    Metode Verifikasi 3-Tingkat:
+                  </strong>{' '}
+                  Setiap angka pada laporan dicocokkan otomatis terhadap hasil kueri SQL tabel asli
+                  (Tier-1), turunan selisih/persentase (Tier-2), dan kesesuaian arah statistik
+                  (Tier-3) untuk mencegah halusinasi angka.
+                </>
+              )}
             </div>
 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '7px', fontSize: '11px' }}>

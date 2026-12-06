@@ -24,6 +24,10 @@ import {
   saveStoredModelId,
 } from '../core/deepseek/client';
 import { closeDuckDB } from '../core/duckdb/closeDuckDB';
+import {
+  clearDerivedColumnAuditLog,
+  getDerivedColumnAuditLog,
+} from '../core/duckdb/addColumns';
 import { executeAutoJoinTables } from '../core/duckdb/advancedAnalytics';
 import {
   cleanTableAutomatically,
@@ -278,6 +282,7 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
         }
         setCanUndoClean(false);
         setLastCleanResult(null);
+        clearDerivedColumnAuditLog();
         setTables(allTables);
         setUploadMetadata({
           fileName: file.name,
@@ -348,6 +353,7 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
     try {
       const restored = await restoreTableFromBackup(dbSession, activeTableName);
       if (restored) {
+        clearDerivedColumnAuditLog();
         const updatedTables = await listTables(dbSession);
         const refreshedProfiles: TableSchema[] = [];
         for (const t of updatedTables) {
@@ -426,6 +432,7 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
           setTableSchemas([]);
           setCanUndoClean(false);
           setLastCleanResult(null);
+          clearDerivedColumnAuditLog();
           setUploadMetadata(null);
           setUploadError(null);
         } else {
@@ -556,6 +563,28 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
             Target_Atau_Nilai: 'Data sesuai kondisi tabel aktif saat ini',
             Metode_Dan_Alasan:
               'Belum dilakukan imputasi otomatis pada sesi ini, atau perubahan dilakukan langsung melalui perintah analisis/SQL.',
+          });
+        }
+
+        if (activeSchema) {
+          const piiCols = activeSchema.columns.filter((c) => c.isPiiProtected).map((c) => c.name);
+          auditRows.push({
+            Bagian: 'Proteksi Privasi & Sensor PII',
+            Target_Atau_Nilai:
+              piiCols.length > 0 ? piiCols.join(', ') : 'Tidak ada kolom identitas berisiko tinggi',
+            Metode_Dan_Alasan:
+              piiCols.length > 0
+                ? 'Metode: Zero-Row Privacy + Deteksi Pola Identitas & Kardinalitas Unik >85%. Alasan: Nilai asli kolom sensitif disensor otomatis di browser dan tidak pernah dikirim ke server AI.'
+                : 'Metode: Zero-Row Privacy (0 baris data mentah dikirim keluar perangkat).',
+          });
+        }
+
+        const derivedLogs = getDerivedColumnAuditLog(tableToExport);
+        for (const d of derivedLogs) {
+          auditRows.push({
+            Bagian: 'Penambahan / Rumus Kolom Baru',
+            Target_Atau_Nilai: `${d.columnName} (${d.appliedAt})`,
+            Metode_Dan_Alasan: `Rumus SQL yang diterapkan: ${d.sqlExpression}`,
           });
         }
 
@@ -976,6 +1005,7 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
     setTableSchemas([]);
     setCanUndoClean(false);
     setLastCleanResult(null);
+    clearDerivedColumnAuditLog();
     setIsCleaningTable(false);
     setUploadError(null);
     setIsUploading(false);

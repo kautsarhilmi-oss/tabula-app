@@ -19,6 +19,26 @@ export interface AddColumnsResult {
   message: string;
 }
 
+export interface DerivedColumnAuditEntry {
+  tableName: string;
+  columnName: string;
+  sqlExpression: string;
+  appliedAt: string;
+}
+
+const derivedColumnAuditLog: DerivedColumnAuditEntry[] = [];
+
+export function getDerivedColumnAuditLog(tableName?: string): DerivedColumnAuditEntry[] {
+  if (!tableName) return [...derivedColumnAuditLog];
+  return derivedColumnAuditLog.filter(
+    (entry) => entry.tableName.toLowerCase() === tableName.toLowerCase()
+  );
+}
+
+export function clearDerivedColumnAuditLog(): void {
+  derivedColumnAuditLog.length = 0;
+}
+
 const SAFE_COLUMN_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,62}$/;
 const FORBIDDEN_EXPR =
   /;|--|\/\*|\b(DROP|ATTACH|DETACH|COPY|EXPORT|IMPORT|INSTALL|LOAD|INSERT|UPDATE|DELETE|ALTER|CREATE|TRUNCATE|PRAGMA|CALL)\b/i;
@@ -91,6 +111,26 @@ export async function addDerivedColumns(
 
   clearProfileCache();
   clearQualityAuditCache();
+
+  const appliedAt = new Date().toLocaleString('id-ID');
+  for (const col of columns) {
+    const existingIdx = derivedColumnAuditLog.findIndex(
+      (e) =>
+        e.tableName.toLowerCase() === tableName.toLowerCase() &&
+        e.columnName.toLowerCase() === col.name.toLowerCase()
+    );
+    const entry: DerivedColumnAuditEntry = {
+      tableName,
+      columnName: col.name,
+      sqlExpression: col.sqlExpression,
+      appliedAt,
+    };
+    if (existingIdx >= 0) {
+      derivedColumnAuditLog[existingIdx] = entry;
+    } else {
+      derivedColumnAuditLog.push(entry);
+    }
+  }
 
   const countRes = await session.conn.query(`SELECT COUNT(*)::INTEGER AS cnt FROM ${qTable};`);
   const rowCount = Number((countRes.toArray()[0] as { cnt?: number } | undefined)?.cnt ?? 0);
