@@ -174,15 +174,39 @@ export function downloadChartsAsExcelWorkbook(
   codes: string[],
   customFileName?: string,
   fullDatasetRows?: Array<Record<string, unknown>>,
-  datasetTableName?: string
+  datasetTableName?: string,
+  auditNotesRows?: Array<Record<string, unknown>>
 ): void {
   const wb = XLSX.utils.book_new();
 
-  // If full dataset rows are provided, add Sheet 1: Full Dataset
+  // If full dataset rows are provided, add Sheet 1: Full Dataset with auto-sized columns
   if (fullDatasetRows && fullDatasetRows.length > 0) {
     const dsSheet = XLSX.utils.json_to_sheet(fullDatasetRows);
+    const headers = Object.keys(fullDatasetRows[0] ?? {});
+    const sampleForWidth = fullDatasetRows.slice(0, 60);
+    dsSheet['!cols'] = headers.map((h) => {
+      let maxLen = h.length;
+      for (const r of sampleForWidth) {
+        const cellStr = r[h] === null || r[h] === undefined ? '' : String(r[h]);
+        if (cellStr.length > maxLen) {
+          maxLen = cellStr.length;
+        }
+      }
+      return { wch: Math.min(38, Math.max(12, maxLen + 3)) };
+    });
     const sheetTitle = `Data_${(datasetTableName ?? 'Tabel').slice(0, 24)}`;
     XLSX.utils.book_append_sheet(wb, dsSheet, sheetTitle);
+  }
+
+  // Sheet 2: Methodological & Data Audit Trail (for Manager / Thesis Accountability)
+  if (auditNotesRows && auditNotesRows.length > 0) {
+    const auditSheet = XLSX.utils.json_to_sheet(auditNotesRows);
+    auditSheet['!cols'] = [
+      { wch: 28 }, // Bagian / Parameter
+      { wch: 28 }, // Nilai / Kolom
+      { wch: 74 }, // Metode & Alasan Statistik (Penjelasan untuk Manajer)
+    ];
+    XLSX.utils.book_append_sheet(wb, auditSheet, 'Catatan_Metode_Audit');
   }
 
   // Collect all chart rows into a consolidated Chart Sheet + individual Chart Sheets

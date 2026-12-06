@@ -841,8 +841,8 @@ Menambahkan informasi tanggal, jam, dan pembagian shift (**Pagi**, **Siang - Sor
 ${JSON.stringify(previewRes.rows, null, 2)}
 \`\`\`
 
-💡 **Ingin langsung menambahkan kolom di atas ke tabel \`${tableName}\`?**  
-Silakan **klik salah satu tombol di bawah ini** dan saya akan langsung membuatkan kolomnya di tabel Anda:`
+💡 **Ingin menyimpan kolom baru di atas secara permanen ke tabel \`${tableName}\`?**  
+Tabel di atas baru berupa simulasi pratinjau 5 baris (tabel utama Anda belum diubah). Klik kartu **Tambahkan kolom ...** pada bagian **Analisis Lanjutan** di bawah ini untuk langsung menyimpannya secara permanen ke tabel Anda.`
         : `For table **\`${tableName}\`** (**${schema.rowCount.toLocaleString()} rows**, columns: ${cols.map((c) => `\`${c.name}\``).join(', ')}), here are the **4 best columns to add**:
 
 1. **\`kategori_${numColName}\`**: Quartile tier labels (\`Low\`, \`Lower-Mid\`, \`Upper-Mid\`, \`High\`).

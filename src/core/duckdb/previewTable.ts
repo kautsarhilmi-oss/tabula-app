@@ -1,6 +1,6 @@
 import type { ColumnProfile, DuckDBSession, RowObject } from '../types';
 import { quoteIdent } from './ingestCSV';
-import { normalizeScalarValue } from './runSQL';
+import { extractArrowRowsNormalized } from './runSQL';
 
 export interface PreviewTableResult {
   rows: RowObject[];
@@ -56,15 +56,7 @@ export async function fetchTablePreviewPage(params: {
     limit
   )} OFFSET ${Math.max(0, offset)};`;
   const arrowRes = await session.conn.query(dataSql);
-  const rawObjects = arrowRes.toArray() as Array<Record<string, unknown>>;
-
-  const rows: RowObject[] = rawObjects.map((rec) => {
-    const plain: RowObject = {};
-    for (const key of Object.keys(rec)) {
-      plain[key] = normalizeScalarValue(rec[key]);
-    }
-    return plain;
-  });
+  const { rows } = extractArrowRowsNormalized(arrowRes);
 
   return { rows, totalMatched };
 }

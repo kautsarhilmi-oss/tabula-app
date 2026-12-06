@@ -1263,7 +1263,12 @@ export function ChatPanel(): React.ReactElement {
                         ]
                           .filter(Boolean)
                           .join(' dan ')}{' '}
-                        terdeteksi. Sistem dapat menghapus duplikat dan mengisi sel kosong secara otomatis.
+                        terdeteksi.
+                        <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                          Rencana metode: baris 100% identik dihapus (SELECT DISTINCT); sel angka kosong diisi{' '}
+                          <strong>nilai tengah (median)</strong> karena tahan terhadap nilai ekstrem (outlier); sel teks kosong diisi{' '}
+                          <strong>kategori terbanyak (modus)</strong>.
+                        </div>
                       </div>
 
                       <div
@@ -1353,14 +1358,14 @@ export function ChatPanel(): React.ReactElement {
                         </div>
                         {lastCleanResult && lastCleanResult.affectedColumns.length > 0 && (
                           <div style={{ fontSize: '11px', marginTop: '3px', opacity: 0.92 }}>
-                            Metode pengisian:{' '}
+                            Metode & alasan:{' '}
                             {lastCleanResult.affectedColumns
                               .map(
                                 (c) =>
-                                  `${c.name} (${c.filledCount} sel → diisi ${c.fillDisplayValue} dengan metode ${c.strategyLabel})`
+                                  `${c.name} (${c.filledCount} sel → ${c.fillDisplayValue} via ${c.strategyLabel})`
                               )
                               .join('; ')}
-                            .
+                            . Median dipilih pada angka agar tahan outlier; modus pada teks agar proporsi kategori terjaga.
                           </div>
                         )}
                       </div>
@@ -1392,7 +1397,7 @@ export function ChatPanel(): React.ReactElement {
                             cursor: 'pointer',
                           }}
                         >
-                          Unduh Excel (.xlsx)
+                          Unduh Excel + Audit (.xlsx)
                         </button>
 
                         <button
@@ -1411,7 +1416,7 @@ export function ChatPanel(): React.ReactElement {
                             cursor: 'pointer',
                           }}
                         >
-                          Unduh CSV
+                          Unduh Data Mentah (.csv)
                         </button>
 
                         <button

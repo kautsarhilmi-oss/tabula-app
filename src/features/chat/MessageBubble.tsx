@@ -934,15 +934,16 @@ export function MessageBubble({
         {/* Clean File Export Card when charts or modified tables exist */}
         {!message.isStreaming &&
           tables.length > 0 &&
+          !/Ingin (?:langsung menambahkan|menyimpan) kolom/i.test(cleanContent) &&
           (mermaidChartCodes.length > 0 ||
             traceList.some(
               (t) =>
                 t.toolName === 'run_sql' &&
-                /\b(create|alter|update|insert|add)\b/i.test(
+                /\b(create|alter|update|insert)\b/i.test(
                   String((t.args as { sql?: string })?.sql ?? '')
                 )
             ) ||
-            /\b(berhasil ditambahkan|telah ditambahkan|tabel baru|kolom baru|download|unduh|lampir|csv|excel|grafik|chart)\b/i.test(
+            /\b(berhasil ditambahkan|telah ditambahkan|berhasil disimpan|siap diunduh)\b/i.test(
               cleanContent
             )) && (
             <div
@@ -968,15 +969,14 @@ export function MessageBubble({
                   }}
                 >
                   {mermaidChartCodes.length > 0
-                    ? `Unduh Berkas Excel & CSV (Tabel Utama + ${mermaidChartCodes.length} Sheet Grafik)`
-                    : `Unduh Berkas Data (${tables[0]?.tableName})`}
+                    ? `Unduh Hasil Tabel, Grafik & Catatan Metode (${tables[0]?.tableName})`
+                    : `Unduh Tabel Aktif & Catatan Metode (${tables[0]?.tableName})`}
                 </span>
                 <span style={{ fontSize: '11.5px', color: 'var(--text-secondary)' }}>
-                  Mencakup <strong>{tables[0]?.rowCount.toLocaleString()} baris data</strong> beserta
-                  seluruh kolom aktif
-                  {mermaidChartCodes.length > 0
-                    ? ' dan lembar rekap grafik di dalam file Excel (.xlsx)'
-                    : ''}
+                  <strong>Excel (.xlsx)</strong> menyertakan lembar{' '}
+                  <code>Catatan_Metode_Audit</code>
+                  {mermaidChartCodes.length > 0 ? ` + ${mermaidChartCodes.length} grafik` : ''}, sedangkan{' '}
+                  <strong>CSV (.csv)</strong> hanya berisi 1 tabel teks mentah ({tables[0]?.rowCount.toLocaleString()} baris).
                 </span>
               </div>
 
@@ -1001,7 +1001,7 @@ export function MessageBubble({
                         cursor: 'pointer',
                       }}
                     >
-                      Unduh Excel (.xlsx)
+                      Unduh Excel + Audit (.xlsx)
                     </button>
 
                     <button
@@ -1022,7 +1022,7 @@ export function MessageBubble({
                         cursor: 'pointer',
                       }}
                     >
-                      Unduh CSV ({t.rowCount.toLocaleString()} baris)
+                      Unduh Data Mentah (.csv)
                     </button>
                   </React.Fragment>
                 ))}

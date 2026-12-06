@@ -40,7 +40,7 @@ import {
   rememberUploadedFileInMemory,
 } from '../core/duckdb/initDuckDB';
 import { listTables } from '../core/duckdb/listTables';
-import { normalizeScalarValue } from '../core/duckdb/runSQL';
+import { extractArrowRowsNormalized } from '../core/duckdb/runSQL';
 import { createSampleCsvFile } from '../core/duckdb/sampleDataset';
 import { downloadChartsAsExcelWorkbook } from '../core/parsing/extractMermaidBlocks';
 import { clearQualityAuditCache } from '../core/profiling/auditQuality';
@@ -519,29 +519,74 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
         const arrowRes = await dbSession.conn.query(
           `SELECT * FROM ${quoteIdent(tableToExport)} LIMIT 100000;`
         );
-        const rawRows = arrowRes.toArray() as Array<Record<string, unknown>>;
-        const normalizedRows = rawRows.map((row) => {
-          const obj: Record<string, unknown> = {};
-          for (const [k, v] of Object.entries(row)) {
-            obj[k] = normalizeScalarValue(v);
+        const { rows: normalizedRows } = extractArrowRowsNormalized(arrowRes);
+
+        const activeSchema = tableSchemas.find((s) => s.tableName === tableToExport) ?? tableSchemas[0];
+        const auditRows: Array<Record<string, unknown>> = [
+          {
+            Bagian: 'Informasi Tabel',
+            Target_Atau_Nilai: tableToExport,
+            Metode_Dan_Alasan: `Diekspor pada ${new Date().toLocaleString('id-ID')} (${normalizedRows.length.toLocaleString()} baris aktif, ${activeSchema?.columns.length ?? Object.keys(normalizedRows[0] ?? {}).length} kolom). Diproses 100% lokal di browser.`,
+          },
+        ];
+
+        if (lastCleanResult && lastCleanResult.tableName === tableToExport) {
+          auditRows.push({
+            Bagian: 'Penghapusan Baris Ganda',
+            Target_Atau_Nilai: `${lastCleanResult.removedDuplicates} baris dihapus (${lastCleanResult.previousRows} → ${lastCleanResult.newRows} baris)`,
+            Metode_Dan_Alasan:
+              'Metode: Pencocokan Eksak Seluruh Kolom (SQL SELECT DISTINCT). Alasan: Hanya menghapus rekaman yang 100% identik di semua kolom agar tidak membuang transaksi sah.',
+          });
+          for (const col of lastCleanResult.affectedColumns) {
+            const isMedian = col.strategyLabel.includes('median');
+            const isMode = col.strategyLabel.includes('modus');
+            auditRows.push({
+              Bagian: 'Pengisian Sel Kosong (Imputasi)',
+              Target_Atau_Nilai: `${col.name} (${col.filledCount} sel → ${col.fillDisplayValue})`,
+              Metode_Dan_Alasan: isMedian
+                ? `Metode: ${col.strategyLabel}. Alasan: Nilai tengah (median) tahan terhadap nilai ekstrem (outlier) sehingga tidak menarik distribusi data seperti rata-rata biasa.`
+                : isMode
+                  ? `Metode: ${col.strategyLabel}. Alasan: Kolom kategori/teks tidak memiliki rata-rata numerik, sehingga diisi dengan kategori mayoritas agar proporsi tetap wajar.`
+                  : `Metode: ${col.strategyLabel}.`,
+            });
           }
-          return obj;
-        });
+        } else {
+          auditRows.push({
+            Bagian: 'Status Pembersihan Otomatis',
+            Target_Atau_Nilai: 'Data sesuai kondisi tabel aktif saat ini',
+            Metode_Dan_Alasan:
+              'Belum dilakukan imputasi otomatis pada sesi ini, atau perubahan dilakukan langsung melalui perintah analisis/SQL.',
+          });
+        }
+
+        if (activeSchema) {
+          for (const col of activeSchema.columns) {
+            auditRows.push({
+              Bagian: 'Profil & Struktur Kolom',
+              Target_Atau_Nilai: `${col.name} (${col.type})`,
+              Metode_Dan_Alasan:
+                col.mean !== null
+                  ? `Kosong: ${col.nullCount} | Unik: ${col.distinctCount} | Rata-rata: ${col.mean} | Median: ${col.median} | Rentang: ${String(col.min)} s/d ${String(col.max)}`
+                  : `Kosong: ${col.nullCount} | Nilai unik: ${col.distinctCount}`,
+            });
+          }
+        }
 
         downloadChartsAsExcelWorkbook(
           chartCodes,
           chartCodes.length > 0
             ? `${tableToExport}_lengkap_dan_grafik.xlsx`
-            : `${tableToExport}_bersih.xlsx`,
+            : `${tableToExport}_beserta_audit.xlsx`,
           normalizedRows,
-          tableToExport
+          tableToExport,
+          auditRows
         );
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
         setUploadError(`Failed to export Excel workbook: ${message}`);
       }
     },
-    [dbSession, tables]
+    [dbSession, lastCleanResult, tableSchemas, tables]
   );
 
   const abortGeneration = useCallback((): void => {

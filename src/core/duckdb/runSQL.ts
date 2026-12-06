@@ -62,6 +62,62 @@ export function normalizeScalarValue(value: unknown): ScalarValue {
   return String(value);
 }
 
+export function extractArrowRowsNormalized(
+  arrowResult: {
+    toArray(): unknown[];
+    schema?: { fields?: Array<{ name: string; type: unknown }> };
+  },
+  maxRows?: number
+): { rows: RowObject[]; totalRowCount: number } {
+  const temporalKindByCol = new Map<string, 'date' | 'timestamp'>();
+  const fields = arrowResult.schema?.fields ?? [];
+  for (const field of fields) {
+    const typeStr = String(field.type ?? '');
+    if (/^Date\b/i.test(typeStr)) {
+      temporalKindByCol.set(field.name, 'date');
+    } else if (/^Timestamp\b/i.test(typeStr)) {
+      temporalKindByCol.set(field.name, 'timestamp');
+    }
+  }
+
+  const rawObjects = arrowResult.toArray() as Array<Record<string, unknown>>;
+  const totalRowCount = rawObjects.length;
+  const sliced = maxRows !== undefined ? rawObjects.slice(0, maxRows) : rawObjects;
+
+  const rows: RowObject[] = sliced.map((record) => {
+    const plain: RowObject = {};
+    for (const key of Object.keys(record)) {
+      const rawVal = record[key];
+      const temporalKind = temporalKindByCol.get(key);
+      if (temporalKind && rawVal !== null && rawVal !== undefined) {
+        if (rawVal instanceof Date) {
+          plain[key] =
+            temporalKind === 'date'
+              ? rawVal.toISOString().slice(0, 10)
+              : rawVal.toISOString().replace('T', ' ').slice(0, 19);
+          continue;
+        }
+        const numVal = typeof rawVal === 'bigint' ? Number(rawVal) : rawVal;
+        if (typeof numVal === 'number' && Number.isFinite(numVal)) {
+          const epochMs = Math.abs(numVal) > 1e14 ? Math.round(numVal / 1000) : numVal;
+          const d = new Date(epochMs);
+          if (!Number.isNaN(d.getTime())) {
+            plain[key] =
+              temporalKind === 'date'
+                ? d.toISOString().slice(0, 10)
+                : d.toISOString().replace('T', ' ').slice(0, 19);
+            continue;
+          }
+        }
+      }
+      plain[key] = normalizeScalarValue(rawVal);
+    }
+    return plain;
+  });
+
+  return { rows, totalRowCount };
+}
+
 export async function runSQL(
   session: DuckDBSession,
   sql: string,
@@ -81,18 +137,7 @@ export async function runSQL(
     clearQualityAuditCache();
   }
 
-  const rawObjects = arrowResult.toArray() as Array<Record<string, unknown>>;
-  const totalRowCount = rawObjects.length;
-  const sliced = rawObjects.slice(0, maxRows);
-
-  const rows: RowObject[] = sliced.map((record) => {
-    const plain: RowObject = {};
-    const keys = Object.keys(record);
-    for (const key of keys) {
-      plain[key] = normalizeScalarValue(record[key]);
-    }
-    return plain;
-  });
+  const { rows, totalRowCount } = extractArrowRowsNormalized(arrowResult, maxRows);
 
   return {
     sql: cleanedSql,
