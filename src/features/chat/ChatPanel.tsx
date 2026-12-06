@@ -1,6 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { buildSchemaBasedSuggestions } from '../../core/agent/systemPrompt';
 import { fetchTablePreviewPage } from '../../core/duckdb/previewTable';
+import {
+  computeLocalCorrelationAndAnomalies,
+  findJoinCandidates,
+  type AdvancedAnalyticsResult,
+} from '../../core/duckdb/advancedAnalytics';
+import {
+  runLocalLinearForecast,
+  runQuickGroupChart,
+  type LocalForecastResult,
+  type QuickChartResult,
+} from '../../core/duckdb/quickChartAndForecast';
+import { runSQL } from '../../core/duckdb/runSQL';
 import type { RowObject } from '../../core/types';
 import { useSession } from '../SessionProvider';
 import { ChatInput } from './ChatInput';
@@ -27,6 +39,7 @@ export function ChatPanel(): React.ReactElement {
     lastCleanResult,
     autoCleanActiveTable,
     undoAutoCleanTable,
+    joinTablesInDb,
     downloadTableCsv,
     downloadTableWithChartsExcel,
   } = useSession();
@@ -39,8 +52,29 @@ export function ChatPanel(): React.ReactElement {
   const [isDraggingPage, setIsDraggingPage] = useState<boolean>(false);
   const [showSchemaExplorer, setShowSchemaExplorer] = useState<boolean>(false);
   const [showDataPreview, setShowDataPreview] = useState<boolean>(false);
+  const [showSqlConsole, setShowSqlConsole] = useState<boolean>(false);
+  const [showAdvancedAnalytics, setShowAdvancedAnalytics] = useState<boolean>(false);
   const [showAutoCharts, setShowAutoCharts] = useState<boolean>(true);
+  const [advancedData, setAdvancedData] = useState<AdvancedAnalyticsResult | null>(null);
   const [columnSearch, setColumnSearch] = useState<string>('');
+
+  // Direct SQL Console state (for DBA / Data Engineer)
+  const [sqlInput, setSqlInput] = useState<string>('');
+  const [sqlOutputRows, setSqlOutputRows] = useState<RowObject[]>([]);
+  const [sqlOutputCols, setSqlOutputCols] = useState<string[]>([]);
+  const [sqlExecMs, setSqlExecMs] = useState<number | null>(null);
+  const [sqlErrorMsg, setSqlErrorMsg] = useState<string | null>(null);
+  const [isRunningSql, setIsRunningSql] = useState<boolean>(false);
+
+  // Quick Chart Builder & Local Forecasting state (Zero-LLM)
+  const [quickToolTab, setQuickToolTab] = useState<'chart' | 'forecast'>('chart');
+  const [quickGroupCol, setQuickGroupCol] = useState<string>('');
+  const [quickMetricCol, setQuickMetricCol] = useState<string>('');
+  const [quickAgg, setQuickAgg] = useState<'AVG' | 'SUM'>('AVG');
+  const [quickChartData, setQuickChartData] = useState<QuickChartResult | null>(null);
+  const [forecastDateCol, setForecastDateCol] = useState<string>('');
+  const [forecastMetricCol, setForecastMetricCol] = useState<string>('');
+  const [forecastData, setForecastData] = useState<LocalForecastResult | null>(null);
 
   // Excel-like live data preview state
   const [previewRows, setPreviewRows] = useState<RowObject[]>([]);
@@ -57,6 +91,109 @@ export function ChatPanel(): React.ReactElement {
   );
 
   const primarySchema = tableSchemas[0];
+
+  const joinCandidates = useMemo(
+    () => findJoinCandidates(tableSchemas),
+    [tableSchemas]
+  );
+
+  useEffect(() => {
+    if (!showAdvancedAnalytics || !dbSession || !primarySchema) {
+      return;
+    }
+    let cancelled = false;
+    computeLocalCorrelationAndAnomalies(dbSession, primarySchema)
+      .then((res) => {
+        if (!cancelled) setAdvancedData(res);
+      })
+      .catch(() => {
+        if (!cancelled) setAdvancedData(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showAdvancedAnalytics, dbSession, primarySchema]);
+
+  const { quickCategoryCols, quickNumericCols, quickDateCols } = useMemo(() => {
+    if (!primarySchema) {
+      return { quickCategoryCols: [], quickNumericCols: [], quickDateCols: [] };
+    }
+    const catCols = primarySchema.columns.filter(
+      (c) => c.topCategories && c.topCategories.length >= 2
+    );
+    const numCols = primarySchema.columns.filter(
+      (c) =>
+        c.mean !== null &&
+        c.name.toLowerCase() !== 'id' &&
+        !c.name.toLowerCase().endsWith('_id')
+    );
+    const dateCols = primarySchema.columns.filter(
+      (c) =>
+        /DATE|TIME|TIMESTAMP/i.test(c.type) ||
+        /tanggal|date|bulan|month|tahun|year|waktu|periode/i.test(c.name)
+    );
+    return { quickCategoryCols: catCols, quickNumericCols: numCols, quickDateCols: dateCols };
+  }, [primarySchema]);
+
+  useEffect(() => {
+    if (!primarySchema) return;
+    if (quickCategoryCols.length > 0 && !quickCategoryCols.some((c) => c.name === quickGroupCol)) {
+      setQuickGroupCol(quickCategoryCols[0]!.name);
+    }
+    if (quickNumericCols.length > 0 && !quickNumericCols.some((c) => c.name === quickMetricCol)) {
+      setQuickMetricCol(quickNumericCols[0]!.name);
+    }
+    if (quickDateCols.length > 0 && !quickDateCols.some((c) => c.name === forecastDateCol)) {
+      setForecastDateCol(quickDateCols[0]!.name);
+    }
+    if (quickNumericCols.length > 0 && !quickNumericCols.some((c) => c.name === forecastMetricCol)) {
+      setForecastMetricCol(quickNumericCols[0]!.name);
+    }
+  }, [
+    primarySchema,
+    quickCategoryCols,
+    quickNumericCols,
+    quickDateCols,
+    quickGroupCol,
+    quickMetricCol,
+    forecastDateCol,
+    forecastMetricCol,
+  ]);
+
+  useEffect(() => {
+    if (!showAutoCharts || !dbSession || !primarySchema || !quickGroupCol || !quickMetricCol) {
+      return;
+    }
+    let cancelled = false;
+    runQuickGroupChart(dbSession, primarySchema.tableName, quickGroupCol, quickMetricCol, quickAgg)
+      .then((res) => {
+        if (!cancelled) setQuickChartData(res);
+      })
+      .catch(() => {
+        if (!cancelled) setQuickChartData(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showAutoCharts, dbSession, primarySchema, quickGroupCol, quickMetricCol, quickAgg]);
+
+  useEffect(() => {
+    if (!showAutoCharts || !dbSession || !primarySchema || !forecastDateCol || !forecastMetricCol) {
+      setForecastData(null);
+      return;
+    }
+    let cancelled = false;
+    runLocalLinearForecast(dbSession, primarySchema.tableName, forecastDateCol, forecastMetricCol, 3)
+      .then((res) => {
+        if (!cancelled) setForecastData(res);
+      })
+      .catch(() => {
+        if (!cancelled) setForecastData(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showAutoCharts, dbSession, primarySchema, forecastDateCol, forecastMetricCol]);
 
   const autoChartsData = useMemo(() => {
     if (!primarySchema || primarySchema.columns.length === 0) {
@@ -455,6 +592,52 @@ export function ChatPanel(): React.ReactElement {
                       ? 'Sembunyikan Kolom ▲'
                       : `Struktur ${intelligenceBrief.totalCols} Kolom ▼`}
                   </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowSqlConsole((prev) => {
+                        const next = !prev;
+                        if (next && !sqlInput.trim() && primarySchema) {
+                          setSqlInput(`SELECT * FROM "${primarySchema.tableName}" LIMIT 20;`);
+                        }
+                        return next;
+                      });
+                    }}
+                    style={{
+                      padding: '4px 10px',
+                      borderRadius: '6px',
+                      border: showSqlConsole
+                        ? '1px solid #2563eb'
+                        : '1px solid var(--border-strong)',
+                      backgroundColor: showSqlConsole ? '#2563eb' : 'var(--bg-card)',
+                      color: showSqlConsole ? '#ffffff' : 'var(--text-secondary)',
+                      fontSize: '11.5px',
+                      fontWeight: 500,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {showSqlConsole ? 'Tutup SQL ▲' : 'Konsol SQL ▼'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowAdvancedAnalytics((prev) => !prev)}
+                    style={{
+                      padding: '4px 10px',
+                      borderRadius: '6px',
+                      border: showAdvancedAnalytics
+                        ? '1px solid #2563eb'
+                        : '1px solid var(--border-strong)',
+                      backgroundColor: showAdvancedAnalytics ? '#2563eb' : 'var(--bg-card)',
+                      color: showAdvancedAnalytics ? '#ffffff' : 'var(--text-secondary)',
+                      fontSize: '11.5px',
+                      fontWeight: 500,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {showAdvancedAnalytics ? 'Tutup Lanjut ▲' : 'Analisis Lanjut ▼'}
+                  </button>
                 </div>
               </div>
 
@@ -742,6 +925,293 @@ export function ChatPanel(): React.ReactElement {
                   </div>
                 )}
 
+              {/* Interactive Quick Chart Builder & Local Forecasting (Zero-LLM) */}
+              {showAutoCharts &&
+                primarySchema &&
+                quickNumericCols.length > 0 &&
+                (quickCategoryCols.length > 0 || quickDateCols.length > 0) && (
+                  <div
+                    style={{
+                      marginTop: '10px',
+                      padding: '12px 14px',
+                      borderRadius: '8px',
+                      backgroundColor: 'var(--bg-muted)',
+                      border: '1px solid var(--border-light)',
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        flexWrap: 'wrap',
+                        gap: '8px',
+                        marginBottom: '10px',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        {quickCategoryCols.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setQuickToolTab('chart')}
+                            style={{
+                              padding: '4px 10px',
+                              borderRadius: '6px',
+                              border:
+                                quickToolTab === 'chart'
+                                  ? '1px solid #2563eb'
+                                  : '1px solid var(--border-strong)',
+                              backgroundColor:
+                                quickToolTab === 'chart' ? '#2563eb' : 'var(--bg-card)',
+                              color: quickToolTab === 'chart' ? '#ffffff' : 'var(--text-secondary)',
+                              fontSize: '11.5px',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            Pembuat Grafik Cepat
+                          </button>
+                        )}
+                        {quickDateCols.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setQuickToolTab('forecast')}
+                            style={{
+                              padding: '4px 10px',
+                              borderRadius: '6px',
+                              border:
+                                quickToolTab === 'forecast'
+                                  ? '1px solid #2563eb'
+                                  : '1px solid var(--border-strong)',
+                              backgroundColor:
+                                quickToolTab === 'forecast' ? '#2563eb' : 'var(--bg-card)',
+                              color:
+                                quickToolTab === 'forecast' ? '#ffffff' : 'var(--text-secondary)',
+                              fontSize: '11.5px',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            Proyeksi Tren (Forecasting)
+                          </button>
+                        )}
+                      </div>
+
+                      {quickToolTab === 'chart' && quickCategoryCols.length > 0 && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                          <select
+                            value={quickAgg}
+                            onChange={(e) => setQuickAgg(e.target.value as 'AVG' | 'SUM')}
+                            style={{
+                              padding: '3px 7px',
+                              borderRadius: '5px',
+                              border: '1px solid var(--border-strong)',
+                              backgroundColor: 'var(--bg-card)',
+                              color: 'var(--text-primary)',
+                              fontSize: '11.5px',
+                            }}
+                          >
+                            <option value="AVG">Rata-rata</option>
+                            <option value="SUM">Total</option>
+                          </select>
+                          <select
+                            value={quickMetricCol}
+                            onChange={(e) => setQuickMetricCol(e.target.value)}
+                            style={{
+                              padding: '3px 7px',
+                              borderRadius: '5px',
+                              border: '1px solid var(--border-strong)',
+                              backgroundColor: 'var(--bg-card)',
+                              color: 'var(--text-primary)',
+                              fontSize: '11.5px',
+                            }}
+                          >
+                            {quickNumericCols.map((c) => (
+                              <option key={c.name} value={c.name}>
+                                {c.name}
+                              </option>
+                            ))}
+                          </select>
+                          <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>per</span>
+                          <select
+                            value={quickGroupCol}
+                            onChange={(e) => setQuickGroupCol(e.target.value)}
+                            style={{
+                              padding: '3px 7px',
+                              borderRadius: '5px',
+                              border: '1px solid var(--border-strong)',
+                              backgroundColor: 'var(--bg-card)',
+                              color: 'var(--text-primary)',
+                              fontSize: '11.5px',
+                            }}
+                          >
+                            {quickCategoryCols.map((c) => (
+                              <option key={c.name} value={c.name}>
+                                {c.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+
+                      {quickToolTab === 'forecast' && quickDateCols.length > 0 && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                          <select
+                            value={forecastMetricCol}
+                            onChange={(e) => setForecastMetricCol(e.target.value)}
+                            style={{
+                              padding: '3px 7px',
+                              borderRadius: '5px',
+                              border: '1px solid var(--border-strong)',
+                              backgroundColor: 'var(--bg-card)',
+                              color: 'var(--text-primary)',
+                              fontSize: '11.5px',
+                            }}
+                          >
+                            {quickNumericCols.map((c) => (
+                              <option key={c.name} value={c.name}>
+                                {c.name}
+                              </option>
+                            ))}
+                          </select>
+                          <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>berdasarkan</span>
+                          <select
+                            value={forecastDateCol}
+                            onChange={(e) => setForecastDateCol(e.target.value)}
+                            style={{
+                              padding: '3px 7px',
+                              borderRadius: '5px',
+                              border: '1px solid var(--border-strong)',
+                              backgroundColor: 'var(--bg-card)',
+                              color: 'var(--text-primary)',
+                              fontSize: '11.5px',
+                            }}
+                          >
+                            {quickDateCols.map((c) => (
+                              <option key={c.name} value={c.name}>
+                                {c.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+                    </div>
+
+                    {quickToolTab === 'chart' && quickChartData && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                        {quickChartData.items.map((item) => {
+                          const pctWidth = Math.max(
+                            4,
+                            Math.min(100, (Math.abs(item.value) / quickChartData.maxValue) * 100)
+                          );
+                          return (
+                            <div key={item.label} style={{ fontSize: '11.5px' }}>
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  justifyContent: 'space-between',
+                                  marginBottom: '2px',
+                                  color: 'var(--text-secondary)',
+                                }}
+                              >
+                                <span>{item.label}</span>
+                                <span style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>
+                                  {item.value.toLocaleString()} ({item.count.toLocaleString()} baris)
+                                </span>
+                              </div>
+                              <div
+                                style={{
+                                  height: '6px',
+                                  width: '100%',
+                                  borderRadius: '999px',
+                                  backgroundColor: 'var(--border-light)',
+                                  overflow: 'hidden',
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    height: '100%',
+                                    width: `${pctWidth}%`,
+                                    backgroundColor: '#2563eb',
+                                    borderRadius: '999px',
+                                  }}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {quickToolTab === 'forecast' && (
+                      <div>
+                        {forecastData ? (
+                          <>
+                            <div
+                              style={{
+                                fontSize: '11.5px',
+                                color: 'var(--text-secondary)',
+                                marginBottom: '8px',
+                              }}
+                            >
+                              Arah tren: <strong style={{ color: 'var(--text-primary)' }}>{forecastData.trendLabel}</strong>{' '}
+                              (perubahan {forecastData.slope >= 0 ? '+' : ''}
+                              {forecastData.slope}/bulan · kecocokan R² = {forecastData.r2})
+                            </div>
+                            <div
+                              style={{
+                                display: 'grid',
+                                gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))',
+                                gap: '6px',
+                              }}
+                            >
+                              {forecastData.points.map((pt) => (
+                                <div
+                                  key={pt.period}
+                                  style={{
+                                    padding: '6px 8px',
+                                    borderRadius: '6px',
+                                    backgroundColor: pt.isForecast
+                                      ? 'var(--badge-blue-bg)'
+                                      : 'var(--bg-card)',
+                                    border: '1px solid var(--border-light)',
+                                  }}
+                                >
+                                  <div
+                                    style={{
+                                      fontSize: '10.5px',
+                                      color: pt.isForecast
+                                        ? 'var(--badge-blue-text)'
+                                        : 'var(--text-muted)',
+                                      fontWeight: pt.isForecast ? 600 : 400,
+                                    }}
+                                  >
+                                    {pt.period} {pt.isForecast ? '(Proyeksi)' : ''}
+                                  </div>
+                                  <div
+                                    style={{
+                                      fontSize: '12.5px',
+                                      fontWeight: 700,
+                                      color: 'var(--text-primary)',
+                                      fontVariantNumeric: 'tabular-nums',
+                                    }}
+                                  >
+                                    {pt.value.toLocaleString()}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </>
+                        ) : (
+                          <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+                            Minimal dibutuhkan 2 periode tanggal berbeda untuk menghitung proyeksi tren.
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
               {/* 1-Click Auto-Clean & Undo Action Strip */}
               {(intelligenceBrief.duplicateRowCount > 0 ||
                 intelligenceBrief.totalNullCells > 0 ||
@@ -948,6 +1418,334 @@ export function ChatPanel(): React.ReactElement {
                         </button>
                       </div>
                     </>
+                  )}
+                </div>
+              )}
+
+              {/* Advanced Analytics: Correlation Matrix, IQR Anomalies & Multi-Table JOIN */}
+              {showAdvancedAnalytics && primarySchema && (
+                <div
+                  style={{
+                    marginTop: '14px',
+                    paddingTop: '12px',
+                    borderTop: '1px solid var(--border-light)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '10px',
+                  }}
+                >
+                  {joinCandidates.length > 0 && (
+                    <div
+                      style={{
+                        padding: '10px 12px',
+                        borderRadius: '8px',
+                        backgroundColor: 'var(--badge-blue-bg)',
+                        border: '1px solid var(--border-light)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        flexWrap: 'wrap',
+                        gap: '8px',
+                      }}
+                    >
+                      <div style={{ fontSize: '12px', color: 'var(--badge-blue-text)' }}>
+                        <strong>Gabung 2 Tabel Terdeteksi:</strong>{' '}
+                        <code>{joinCandidates[0]!.leftTable}</code> &{' '}
+                        <code>{joinCandidates[0]!.rightTable}</code> memiliki kolom kunci sama (
+                        <code>{joinCandidates[0]!.joinCol}</code>).
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isCleaningTable}
+                        onClick={() => {
+                          const c = joinCandidates[0]!;
+                          void joinTablesInDb(c.leftTable, c.rightTable, c.joinCol);
+                        }}
+                        style={{
+                          padding: '5px 12px',
+                          borderRadius: '6px',
+                          border: '1px solid #2563eb',
+                          backgroundColor: '#2563eb',
+                          color: '#ffffff',
+                          fontSize: '11.5px',
+                          fontWeight: 600,
+                          cursor: isCleaningTable ? 'not-allowed' : 'pointer',
+                        }}
+                      >
+                        {isCleaningTable ? 'Menggabungkan...' : 'Gabung Tabel Otomatis'}
+                      </button>
+                    </div>
+                  )}
+
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+                      gap: '10px',
+                    }}
+                  >
+                    <div
+                      style={{
+                        padding: '12px 14px',
+                        borderRadius: '8px',
+                        backgroundColor: 'var(--bg-muted)',
+                        border: '1px solid var(--border-light)',
+                      }}
+                    >
+                      <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-primary)', marginBottom: '6px' }}>
+                        Korelasi Antar-Kolom (Pearson r)
+                      </div>
+                      {advancedData && advancedData.correlations.length > 0 ? (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                          {advancedData.correlations.map((c, idx) => (
+                            <div
+                              key={idx}
+                              style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                fontSize: '11.5px',
+                                padding: '4px 6px',
+                                borderRadius: '5px',
+                                backgroundColor: 'var(--bg-card)',
+                                border: '1px solid var(--border-subtle)',
+                              }}
+                            >
+                              <span style={{ color: 'var(--text-primary)', fontWeight: 500 }}>
+                                {c.colA} ↔ {c.colB}
+                              </span>
+                              <span
+                                style={{
+                                  fontWeight: 600,
+                                  color: c.r >= 0 ? 'var(--badge-green-text)' : 'var(--badge-amber-text)',
+                                  fontVariantNumeric: 'tabular-nums',
+                                }}
+                              >
+                                r = {c.r} ({c.strength})
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+                          Tidak ada korelasi kuat (|r| ≥ 0.2) antar kolom angka.
+                        </div>
+                      )}
+                    </div>
+
+                    <div
+                      style={{
+                        padding: '12px 14px',
+                        borderRadius: '8px',
+                        backgroundColor: 'var(--bg-muted)',
+                        border: '1px solid var(--border-light)',
+                      }}
+                    >
+                      <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-primary)', marginBottom: '6px' }}>
+                        Deteksi Anomali / Outlier (1.5×IQR)
+                      </div>
+                      {advancedData && advancedData.anomalies.length > 0 ? (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                          {advancedData.anomalies.map((a) => (
+                            <div
+                              key={a.colName}
+                              style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                fontSize: '11.5px',
+                                padding: '4px 6px',
+                                borderRadius: '5px',
+                                backgroundColor: 'var(--bg-card)',
+                                border: '1px solid var(--border-subtle)',
+                              }}
+                            >
+                              <span style={{ color: 'var(--text-primary)', fontWeight: 500 }}>
+                                {a.colName}
+                              </span>
+                              <span style={{ color: 'var(--badge-amber-text)', fontWeight: 600 }}>
+                                {a.outlierCount.toLocaleString()} nilai ekstrem (normal {a.lowerBound}–{a.upperBound})
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <div style={{ fontSize: '11.5px', color: 'var(--badge-green-text)' }}>
+                          Tidak ada nilai ekstrem di luar batas wajar IQR.
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Direct SQL Console (for DBA / Data Engineer) */}
+              {showSqlConsole && primarySchema && (
+                <div
+                  style={{
+                    marginTop: '14px',
+                    paddingTop: '12px',
+                    borderTop: '1px solid var(--border-light)',
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      marginBottom: '6px',
+                      gap: '8px',
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-primary)' }}>
+                      Konsol SQL Langsung (DuckDB)
+                    </span>
+                    {sqlExecMs !== null && !sqlErrorMsg && (
+                      <span style={{ fontSize: '11px', color: 'var(--badge-green-text)' }}>
+                        Selesai dalam {sqlExecMs} ms · {sqlOutputRows.length} baris ditampilkan
+                      </span>
+                    )}
+                  </div>
+
+                  <div style={{ display: 'flex', gap: '8px', alignItems: 'flex-start', flexWrap: 'wrap' }}>
+                    <textarea
+                      value={sqlInput}
+                      onChange={(e) => setSqlInput(e.target.value)}
+                      rows={2}
+                      placeholder={`SELECT * FROM "${primarySchema.tableName}" LIMIT 20;`}
+                      style={{
+                        flex: 1,
+                        minWidth: '240px',
+                        padding: '8px 10px',
+                        borderRadius: '6px',
+                        border: '1px solid var(--border-strong)',
+                        backgroundColor: 'var(--bg-card)',
+                        color: 'var(--text-primary)',
+                        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                        fontSize: '12px',
+                        resize: 'vertical',
+                        outline: 'none',
+                      }}
+                    />
+                    <button
+                      type="button"
+                      disabled={isRunningSql || !dbSession || !sqlInput.trim()}
+                      onClick={() => {
+                        if (!dbSession || !sqlInput.trim()) return;
+                        setIsRunningSql(true);
+                        setSqlErrorMsg(null);
+                        const t0 = performance.now();
+                        runSQL(dbSession, sqlInput)
+                          .then((res) => {
+                            const sliced = res.rows.slice(0, 50);
+                            setSqlOutputRows(sliced);
+                            setSqlOutputCols(
+                              sliced[0] ? Object.keys(sliced[0]) : []
+                            );
+                            setSqlExecMs(Math.round(performance.now() - t0));
+                          })
+                          .catch((err: unknown) => {
+                            setSqlErrorMsg(err instanceof Error ? err.message : String(err));
+                            setSqlOutputRows([]);
+                            setSqlOutputCols([]);
+                            setSqlExecMs(null);
+                          })
+                          .finally(() => {
+                            setIsRunningSql(false);
+                          });
+                      }}
+                      style={{
+                        padding: '8px 14px',
+                        borderRadius: '6px',
+                        border: '1px solid #2563eb',
+                        backgroundColor: '#2563eb',
+                        color: '#ffffff',
+                        fontSize: '12px',
+                        fontWeight: 600,
+                        cursor: isRunningSql ? 'not-allowed' : 'pointer',
+                      }}
+                    >
+                      {isRunningSql ? 'Menjalankan...' : 'Jalankan SQL'}
+                    </button>
+                  </div>
+
+                  {sqlErrorMsg && (
+                    <div
+                      style={{
+                        marginTop: '8px',
+                        padding: '8px 10px',
+                        borderRadius: '6px',
+                        backgroundColor: 'var(--badge-red-bg)',
+                        color: 'var(--badge-red-text)',
+                        fontSize: '11.5px',
+                        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                      }}
+                    >
+                      {sqlErrorMsg}
+                    </div>
+                  )}
+
+                  {sqlOutputRows.length > 0 && sqlOutputCols.length > 0 && (
+                    <div
+                      style={{
+                        marginTop: '8px',
+                        maxHeight: '220px',
+                        overflow: 'auto',
+                        borderRadius: '6px',
+                        border: '1px solid var(--border-light)',
+                        backgroundColor: 'var(--bg-card)',
+                      }}
+                    >
+                      <table
+                        style={{
+                          width: '100%',
+                          borderCollapse: 'collapse',
+                          fontSize: '11.5px',
+                          textAlign: 'left',
+                        }}
+                      >
+                        <thead>
+                          <tr style={{ backgroundColor: 'var(--bg-muted)', position: 'sticky', top: 0 }}>
+                            {sqlOutputCols.map((col) => (
+                              <th
+                                key={col}
+                                style={{
+                                  padding: '6px 10px',
+                                  color: 'var(--text-secondary)',
+                                  borderBottom: '1px solid var(--border-light)',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                {col}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {sqlOutputRows.map((row, rIdx) => (
+                            <tr
+                              key={rIdx}
+                              style={{
+                                borderTop: '1px solid var(--border-subtle)',
+                                backgroundColor: rIdx % 2 === 0 ? 'var(--bg-card)' : 'var(--bg-muted)',
+                              }}
+                            >
+                              {sqlOutputCols.map((col) => (
+                                <td
+                                  key={col}
+                                  style={{
+                                    padding: '5px 10px',
+                                    color: 'var(--text-body)',
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                >
+                                  {row[col] === null || row[col] === undefined ? '(null)' : String(row[col])}
+                                </td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   )}
                 </div>
               )}

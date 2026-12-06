@@ -24,6 +24,7 @@ import {
   saveStoredModelId,
 } from '../core/deepseek/client';
 import { closeDuckDB } from '../core/duckdb/closeDuckDB';
+import { executeAutoJoinTables } from '../core/duckdb/advancedAnalytics';
 import {
   cleanTableAutomatically,
   dropTableCleanBackup,
@@ -87,6 +88,7 @@ export interface SessionContextValue {
   lastCleanResult: AutoCleanResult | null;
   autoCleanActiveTable: () => Promise<AutoCleanResult | null>;
   undoAutoCleanTable: () => Promise<void>;
+  joinTablesInDb: (leftTable: string, rightTable: string, joinCol: string) => Promise<string | null>;
   removeTable: (tableName?: string) => Promise<void>;
   downloadTableCsv: (tableName?: string) => Promise<void>;
   downloadTableWithChartsExcel: (tableName?: string, chartCodes?: string[]) => Promise<void>;
@@ -371,6 +373,32 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
       setIsCleaningTable(false);
     }
   }, [dbSession, tables]);
+
+  const joinTablesInDb = useCallback(
+    async (leftTable: string, rightTable: string, joinCol: string): Promise<string | null> => {
+      if (!dbSession) return null;
+      setIsCleaningTable(true);
+      setUploadError(null);
+      try {
+        const joinedName = await executeAutoJoinTables(dbSession, leftTable, rightTable, joinCol);
+        const updatedTables = await listTables(dbSession);
+        const refreshedProfiles: TableSchema[] = [];
+        for (const t of updatedTables) {
+          refreshedProfiles.push(await profileTable(dbSession, t.tableName));
+        }
+        setTables(updatedTables);
+        setTableSchemas(refreshedProfiles);
+        return joinedName;
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        setUploadError(`Gagal menggabungkan tabel: ${message}`);
+        return null;
+      } finally {
+        setIsCleaningTable(false);
+      }
+    },
+    [dbSession]
+  );
 
   const removeTable = useCallback(
     async (targetTableName?: string): Promise<void> => {
@@ -935,6 +963,7 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
     lastCleanResult,
     autoCleanActiveTable,
     undoAutoCleanTable,
+    joinTablesInDb,
     removeTable,
     downloadTableCsv,
     downloadTableWithChartsExcel,
