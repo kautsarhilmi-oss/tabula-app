@@ -764,6 +764,13 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
       } finally {
         abortControllerRef.current = null;
         setIsStreaming(false);
+        // Refresh tables in case the AI materialized new columns (add_columns tool)
+        try {
+          const refreshed = await listTables(dbSession);
+          setTables(refreshed);
+        } catch {
+          // ignore refresh errors
+        }
       }
     },
     [

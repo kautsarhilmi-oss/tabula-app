@@ -8,6 +8,7 @@ import type {
   ToolCallTrace,
   ToolName,
 } from '../types';
+import { addDerivedColumns } from '../duckdb/addColumns';
 import { executeTool } from './executeTool';
 import type { TraceBuffer } from './trace';
 
@@ -80,10 +81,45 @@ const explainQueryPlanParameters = z.object({
     .describe('Read-only DuckDB SQL query to inspect with EXPLAIN physical execution plan diagnostics.'),
 });
 
+const addColumnsParameters = z.object({
+  tableName: z.string().min(1).describe('Exact name of the table to modify.'),
+  columns: z
+    .array(
+      z.object({
+        name: z
+          .string()
+          .min(1)
+          .describe('New column name (letters, digits, underscore only), e.g. kategori_satisfaction_score.'),
+        sqlExpression: z
+          .string()
+          .min(1)
+          .describe('DuckDB scalar SQL expression computed per row, e.g. CASE WHEN "satisfaction_score" >= 7 THEN \'Tinggi\' ELSE \'Rendah\' END. No semicolons, no subquery DDL.'),
+      })
+    )
+    .min(1)
+    .max(10),
+});
+
 export function createAgentTools(options: CreateAgentToolsOptions): ToolSet {
   const { session, ablationConfig, traceBuffer, onToolStart, onTrace } = options;
 
   return {
+    add_columns: tool({
+      description:
+        'PERMANENTLY add (or overwrite) derived columns in a user table, e.g. categorization with CASE WHEN. Use this whenever the user asks to add/create/insert a column into their table. The original table is backed up automatically so the user can undo. Never claim a column was added unless this tool returned ok=true.',
+      inputSchema: addColumnsParameters,
+      execute: async (args) => {
+        try {
+          return await addDerivedColumns(session, args.tableName, args.columns);
+        } catch (err: unknown) {
+          return {
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+          };
+        }
+      },
+    }),
+
     inspect_schema: tool({
       description:
         'Inspect the schema of loaded DuckDB tables. Returns column names, data types, sample rows, and per-column statistical micro-sketches (null count, distinct count, mean, median, stdDev, q25, q75, min/max, and top category shares). Call this before writing SQL.',

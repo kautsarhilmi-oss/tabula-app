@@ -77,6 +77,14 @@ export function buildStandardizedBenchmarkSuite(
   ];
 }
 
+export const TABLE_MODIFICATION_RULES = `
+ATURAN MENGUBAH TABEL:
+- Jika pengguna meminta menambah/membuat/mengisi kolom baru di tabelnya, LANGSUNG panggil tool add_columns (jangan hanya menawarkan atau menampilkan SQL).
+- run_sql bersifat read-only; jangan pernah mengklaim tabel sudah berubah tanpa add_columns mengembalikan ok=true.
+- Setelah berhasil, jelaskan singkat: nama kolom, aturan/metode pengisiannya (mis. batas nilai CASE WHEN), dan bahwa tombol Unduh Excel/CSV kini memuat kolom tersebut serta bisa dibatalkan dengan "Kembalikan Semula".
+- Jangan menulis kalimat "klik tombol di bawah dan saya akan membuatkan kolomnya" — kerjakan langsung.
+`;
+
 export function buildSchemaBasedSuggestions(schemas: TableSchema[]): string[] {
   const firstSchema = schemas[0];
   if (!firstSchema || firstSchema.columns.length === 0) {

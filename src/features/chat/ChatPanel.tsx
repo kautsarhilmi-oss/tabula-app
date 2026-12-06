@@ -1152,11 +1152,17 @@ export function ChatPanel(): React.ReactElement {
                                 fontSize: '11.5px',
                                 color: 'var(--text-secondary)',
                                 marginBottom: '8px',
+                                lineHeight: 1.45,
                               }}
                             >
-                              Arah tren: <strong style={{ color: 'var(--text-primary)' }}>{forecastData.trendLabel}</strong>{' '}
-                              (perubahan {forecastData.slope >= 0 ? '+' : ''}
-                              {forecastData.slope}/bulan · kecocokan R² = {forecastData.r2})
+                              <div>
+                                Arah tren: <strong style={{ color: 'var(--text-primary)' }}>{forecastData.trendLabel}</strong>{' '}
+                                (perubahan {forecastData.slope >= 0 ? '+' : ''}
+                                {forecastData.slope}/bulan · kecocokan R² = {forecastData.r2})
+                              </div>
+                              <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                                Metode: Regresi Linear Sederhana (Ordinary Least Squares pada agregasi bulanan).
+                              </div>
                             </div>
                             <div
                               style={{
@@ -1329,20 +1335,34 @@ export function ChatPanel(): React.ReactElement {
                           lineHeight: 1.45,
                         }}
                       >
-                        <strong>Data berhasil dirapikan:</strong>{' '}
-                        {lastCleanResult
-                          ? [
-                              lastCleanResult.removedDuplicates > 0
-                                ? `${lastCleanResult.removedDuplicates.toLocaleString()} baris ganda dihapus`
-                                : null,
-                              lastCleanResult.filledNullCells > 0
-                                ? `${lastCleanResult.filledNullCells.toLocaleString()} sel kosong diisi otomatis`
-                                : null,
-                            ]
-                              .filter(Boolean)
-                              .join(' & ') || 'Tabel sudah bersih dan siap dianalisis'
-                          : 'Tabel sudah bersih dan siap dianalisis'}
-                        .
+                        <div>
+                          <strong>Data berhasil dirapikan:</strong>{' '}
+                          {lastCleanResult
+                            ? [
+                                lastCleanResult.removedDuplicates > 0
+                                  ? `${lastCleanResult.removedDuplicates.toLocaleString()} baris ganda dihapus`
+                                  : null,
+                                lastCleanResult.filledNullCells > 0
+                                  ? `${lastCleanResult.filledNullCells.toLocaleString()} sel kosong diisi otomatis`
+                                  : null,
+                              ]
+                                .filter(Boolean)
+                                .join(' & ') || 'Tabel sudah bersih dan siap dianalisis'
+                            : 'Tabel sudah bersih dan siap dianalisis'}
+                          .
+                        </div>
+                        {lastCleanResult && lastCleanResult.affectedColumns.length > 0 && (
+                          <div style={{ fontSize: '11px', marginTop: '3px', opacity: 0.92 }}>
+                            Metode pengisian:{' '}
+                            {lastCleanResult.affectedColumns
+                              .map(
+                                (c) =>
+                                  `${c.name} (${c.filledCount} sel → diisi ${c.fillDisplayValue} dengan metode ${c.strategyLabel})`
+                              )
+                              .join('; ')}
+                            .
+                          </div>
+                        )}
                       </div>
 
                       <div
