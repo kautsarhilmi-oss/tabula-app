@@ -89,13 +89,15 @@ export function AppShell(): React.ReactElement {
     >
       <header
         style={{
-          height: '52px',
-          padding: '0 20px',
+          minHeight: '52px',
+          padding: '8px 16px',
           backgroundColor: 'var(--bg-card)',
           borderBottom: '1px solid var(--border-light)',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: '8px',
           flexShrink: 0,
           position: 'relative',
           zIndex: 50,

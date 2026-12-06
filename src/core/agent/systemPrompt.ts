@@ -86,10 +86,10 @@ export function buildSchemaBasedSuggestions(schemas: TableSchema[]): string[] {
   const tableName = firstSchema.tableName;
 
   return [
-    `[📐 Data Analyst: Statistik & Uji H0] Jalankan analisis statistik lengkap & uji hipotesis (keputusan Tolak H0, arti p-value < 0.05, Welch's t-test, Cohen's d, dan grafik distribusi) pada ${tableName}`,
-    `[🤖 Data Scientist: Model Prediksi ML] Rekomendasikan algoritma model prediksi terbaik (XGBoost, Random Forest, CatBoost, atau Regresi) beserta alasan pemilihannya, feature importance, simulasi prediksi, dan kode Python untuk ${tableName}`,
-    `[🧹 Data Engineer: Audit & ETL Data] Audit kualitas data (Data Hygiene Score), deteksi outlier ekstrem (1.5×IQR), cek nilai kosong/duplikat, dan buatkan pipeline pembersihan ETL (SQL & Python) untuk ${tableName}`,
-    `[📋 Admin & Eksekutif: Rekap & Laporan] Buatkan tabel rekapitulasi administrasi, daftar 10 baris prioritas teratas, serta ringkasan insight & rekomendasi strategis untuk Manager/BOD dari ${tableName}`,
+    `[Cek Kebersihan Data] Apakah data pada ${tableName} sudah siap pakai? Cek apakah ada baris ganda, sel kosong, atau angka yang tidak wajar`,
+    `[Cari Faktor Penentu] Faktor atau kolom apa yang paling memengaruhi hasil utama di ${tableName}? Jelaskan dengan bahasa yang mudah dipahami`,
+    `[Ringkasan Eksekutif] Buatkan ringkasan poin-poin penting, tabel rekap, dan rekomendasi praktis dari ${tableName} untuk bahan presentasi`,
+    `[Buat Grafik & Tren] Tampilkan grafik perbandingan kategori utama dan tren angka terpenting dari ${tableName}`,
   ];
 }
 

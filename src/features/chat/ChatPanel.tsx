@@ -39,6 +39,7 @@ export function ChatPanel(): React.ReactElement {
   const [isDraggingPage, setIsDraggingPage] = useState<boolean>(false);
   const [showSchemaExplorer, setShowSchemaExplorer] = useState<boolean>(false);
   const [showDataPreview, setShowDataPreview] = useState<boolean>(false);
+  const [showAutoCharts, setShowAutoCharts] = useState<boolean>(true);
   const [columnSearch, setColumnSearch] = useState<string>('');
 
   // Excel-like live data preview state
@@ -56,6 +57,40 @@ export function ChatPanel(): React.ReactElement {
   );
 
   const primarySchema = tableSchemas[0];
+
+  const autoChartsData = useMemo(() => {
+    if (!primarySchema || primarySchema.columns.length === 0) {
+      return null;
+    }
+
+    const categoricalCharts = primarySchema.columns
+      .filter((c) => c.topCategories && c.topCategories.length >= 2)
+      .slice(0, 2)
+      .map((c) => ({
+        title: `Sebaran ${c.name}`,
+        subtitle: `${c.distinctCount.toLocaleString()} kategori unik`,
+        items: (c.topCategories ?? []).slice(0, 5).map((cat) => ({
+          label: String(cat.value),
+          count: cat.count,
+          pct: cat.percentage,
+        })),
+      }));
+
+    const numericCols = primarySchema.columns
+      .filter(
+        (c) =>
+          c.mean !== null &&
+          c.median !== null &&
+          c.name.toLowerCase() !== 'id' &&
+          !c.name.toLowerCase().endsWith('_id')
+      )
+      .slice(0, 4);
+
+    return {
+      categoricalCharts,
+      numericCols,
+    };
+  }, [primarySchema]);
 
   const intelligenceBrief = useMemo(() => {
     if (!primarySchema || primarySchema.columns.length === 0) {
@@ -356,6 +391,23 @@ export function ChatPanel(): React.ReactElement {
                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                   <button
                     type="button"
+                    onClick={() => setShowAutoCharts((prev) => !prev)}
+                    style={{
+                      padding: '4px 10px',
+                      borderRadius: '6px',
+                      border: '1px solid var(--border-strong)',
+                      backgroundColor: showAutoCharts ? 'var(--bg-subtle)' : 'var(--bg-card)',
+                      color: 'var(--text-primary)',
+                      fontSize: '11.5px',
+                      fontWeight: 500,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {showAutoCharts ? 'Sembunyikan Grafik ▲' : 'Grafik Otomatis ▼'}
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => {
                       setShowDataPreview((prev) => {
                         const next = !prev;
@@ -524,6 +576,171 @@ export function ChatPanel(): React.ReactElement {
                   </div>
                 </div>
               </div>
+
+              {/* Instant Auto-Visualizations (Zero-Latency Local Charts) */}
+              {showAutoCharts &&
+                autoChartsData &&
+                (autoChartsData.categoricalCharts.length > 0 ||
+                  autoChartsData.numericCols.length > 0) && (
+                  <div
+                    style={{
+                      marginTop: '12px',
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+                      gap: '10px',
+                    }}
+                  >
+                    {autoChartsData.categoricalCharts.map((chart, cIdx) => (
+                      <div
+                        key={chart.title}
+                        style={{
+                          padding: '12px 14px',
+                          borderRadius: '8px',
+                          backgroundColor: 'var(--bg-muted)',
+                          border: '1px solid var(--border-light)',
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'baseline',
+                            justifyContent: 'space-between',
+                            marginBottom: '8px',
+                            gap: '8px',
+                          }}
+                        >
+                          <span
+                            style={{
+                              fontSize: '12px',
+                              fontWeight: 600,
+                              color: 'var(--text-primary)',
+                            }}
+                          >
+                            {chart.title}
+                          </span>
+                          <span style={{ fontSize: '10.5px', color: 'var(--text-muted)' }}>
+                            {chart.subtitle}
+                          </span>
+                        </div>
+
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                          {chart.items.map((item, idx) => {
+                            const barColor =
+                              cIdx === 0
+                                ? idx === 0
+                                  ? '#2563eb'
+                                  : '#3b82f6'
+                                : idx === 0
+                                  ? '#0d9488'
+                                  : '#14b8a6';
+                            return (
+                              <div key={item.label} style={{ fontSize: '11.5px' }}>
+                                <div
+                                  style={{
+                                    display: 'flex',
+                                    justifyContent: 'space-between',
+                                    marginBottom: '2px',
+                                    color: 'var(--text-secondary)',
+                                  }}
+                                >
+                                  <span
+                                    style={{
+                                      overflow: 'hidden',
+                                      textOverflow: 'ellipsis',
+                                      whiteSpace: 'nowrap',
+                                      maxWidth: '65%',
+                                    }}
+                                    title={item.label}
+                                  >
+                                    {item.label}
+                                  </span>
+                                  <span style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>
+                                    {item.count.toLocaleString()} ({item.pct}%)
+                                  </span>
+                                </div>
+                                <div
+                                  style={{
+                                    height: '6px',
+                                    width: '100%',
+                                    borderRadius: '999px',
+                                    backgroundColor: 'var(--border-light)',
+                                    overflow: 'hidden',
+                                  }}
+                                >
+                                  <div
+                                    style={{
+                                      height: '100%',
+                                      width: `${Math.max(4, Math.min(100, item.pct))}%`,
+                                      backgroundColor: barColor,
+                                      borderRadius: '999px',
+                                    }}
+                                  />
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+
+                    {autoChartsData.categoricalCharts.length < 2 &&
+                      autoChartsData.numericCols.length > 0 && (
+                        <div
+                          style={{
+                            padding: '12px 14px',
+                            borderRadius: '8px',
+                            backgroundColor: 'var(--bg-muted)',
+                            border: '1px solid var(--border-light)',
+                          }}
+                        >
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'baseline',
+                              justifyContent: 'space-between',
+                              marginBottom: '8px',
+                            }}
+                          >
+                            <span
+                              style={{
+                                fontSize: '12px',
+                                fontWeight: 600,
+                                color: 'var(--text-primary)',
+                              }}
+                            >
+                              Ringkasan Angka Utama
+                            </span>
+                            <span style={{ fontSize: '10.5px', color: 'var(--text-muted)' }}>
+                              Rata-rata vs Median
+                            </span>
+                          </div>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                            {autoChartsData.numericCols.map((col) => (
+                              <div
+                                key={col.name}
+                                style={{
+                                  display: 'flex',
+                                  justifyContent: 'space-between',
+                                  fontSize: '11.5px',
+                                  padding: '4px 6px',
+                                  borderRadius: '5px',
+                                  backgroundColor: 'var(--bg-card)',
+                                  border: '1px solid var(--border-subtle)',
+                                }}
+                              >
+                                <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
+                                  {col.name}
+                                </span>
+                                <span style={{ color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
+                                  Rata-rata {col.mean} · Median {col.median}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                  </div>
+                )}
 
               {/* 1-Click Auto-Clean & Undo Action Strip */}
               {(intelligenceBrief.duplicateRowCount > 0 ||
@@ -1108,24 +1325,95 @@ export function ChatPanel(): React.ReactElement {
 
                   <div
                     style={{
-                      fontSize: '16px',
+                      display: 'inline-block',
+                      padding: '3px 10px',
+                      borderRadius: '999px',
+                      backgroundColor: 'var(--badge-blue-bg)',
+                      color: 'var(--badge-blue-text)',
+                      fontSize: '11px',
                       fontWeight: 600,
-                      color: 'var(--text-primary)',
+                      marginBottom: '10px',
                     }}
                   >
-                    Belum ada tabel yang dimuat
+                    Analisis Data Lokal & Terverifikasi
+                  </div>
+                  <div
+                    style={{
+                      fontSize: '20px',
+                      fontWeight: 700,
+                      color: 'var(--text-primary)',
+                      letterSpacing: '-0.02em',
+                    }}
+                  >
+                    Analisis Excel & CSV Lebih Cepat, Akurat, dan Privat
                   </div>
                   <div
                     style={{
                       fontSize: '13px',
-                      marginTop: '6px',
+                      marginTop: '8px',
                       color: 'var(--text-muted)',
-                      maxWidth: '520px',
+                      maxWidth: '540px',
                       marginInline: 'auto',
-                      lineHeight: 1.5,
+                      lineHeight: 1.55,
                     }}
                   >
-                    Pilih berkas Excel (.xlsx) atau CSV dari komputer Anda, tarik berkas langsung ke halaman ini, atau gunakan data contoh untuk mencoba fitur analisis.
+                    Tarik berkas Excel (.xlsx) atau CSV langsung ke sini. Seluruh baris data diproses lokal di browser Anda dengan verifikasi angka otomatis.
+                  </div>
+
+                  <div
+                    style={{
+                      marginTop: '18px',
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+                      gap: '10px',
+                      textAlign: 'left',
+                    }}
+                  >
+                    <div
+                      style={{
+                        padding: '10px 12px',
+                        borderRadius: '8px',
+                        backgroundColor: 'var(--bg-muted)',
+                        border: '1px solid var(--border-light)',
+                      }}
+                    >
+                      <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-primary)' }}>
+                        100% Privat di Browser
+                      </div>
+                      <div style={{ fontSize: '11.5px', color: 'var(--text-secondary)', marginTop: '2px' }}>
+                        Baris data mentah tidak pernah dikirim ke server luar.
+                      </div>
+                    </div>
+                    <div
+                      style={{
+                        padding: '10px 12px',
+                        borderRadius: '8px',
+                        backgroundColor: 'var(--bg-muted)',
+                        border: '1px solid var(--border-light)',
+                      }}
+                    >
+                      <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-primary)' }}>
+                        Verifikasi Angka Otomatis
+                      </div>
+                      <div style={{ fontSize: '11.5px', color: 'var(--text-secondary)', marginTop: '2px' }}>
+                        Setiap angka laporan dicek ulang ke database lokal.
+                      </div>
+                    </div>
+                    <div
+                      style={{
+                        padding: '10px 12px',
+                        borderRadius: '8px',
+                        backgroundColor: 'var(--bg-muted)',
+                        border: '1px solid var(--border-light)',
+                      }}
+                    >
+                      <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-primary)' }}>
+                        Rapikan Data 1 Klik
+                      </div>
+                      <div style={{ fontSize: '11.5px', color: 'var(--text-secondary)', marginTop: '2px' }}>
+                        Hapus duplikat, isi sel kosong, dan unduh hasil bersih.
+                      </div>
+                    </div>
                   </div>
 
                   <div
