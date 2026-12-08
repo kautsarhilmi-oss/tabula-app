@@ -12,24 +12,24 @@ export interface ChatInputProps {
 
 const QUICK_TOOL_PILLS = [
   {
-    label: 'Uji Statistik & Hipotesis',
+    label: 'Cek Kualitas & Outlier',
     prompt:
-      "Jalankan analisis statistik lengkap & uji hipotesis (keputusan Tolak H0, arti p-value < 0.05, Welch's t-test, Cohen's d, dan grafik distribusi) pada tabel ini.",
+      'Audit kebersihan data, baris ganda, sel kosong, dan deteksi nilai ekstrem (1.5×IQR) pada tabel ini.',
   },
   {
-    label: 'Model Prediksi & Korelasi',
+    label: 'Cari Faktor Penentu',
     prompt:
-      'Rekomendasikan algoritma model prediksi terbaik (XGBoost, Random Forest, CatBoost, atau Regresi) beserta alasan pemilihannya, feature importance, simulasi prediksi, dan kode Python untuk tabel ini.',
+      'Urutkan kolom yang paling kuat memengaruhi hasil utama dengan analisis Korelasi Pearson pada tabel ini.',
   },
   {
-    label: 'Audit Kualitas & Outlier',
+    label: 'Uji Perbedaan Kelompok',
     prompt:
-      'Audit kualitas data (Data Hygiene Score), deteksi outlier ekstrem (1.5×IQR), cek nilai kosong/duplikat, dan buatkan pipeline pembersihan ETL (SQL & Python) untuk tabel ini.',
+      "Jalankan uji hipotesis statistik (Welch's t-test, p-value, dan Cohen's d) antar kelompok utama pada tabel ini.",
   },
   {
-    label: 'Rekapitulasi & Laporan',
+    label: 'Rekomendasi Model Prediksi',
     prompt:
-      'Buatkan tabel rekapitulasi administrasi, daftar 10 baris prioritas teratas, serta ringkasan insight & rekomendasi strategis untuk Manager/BOD dari tabel ini.',
+      'Evaluasi matriks pemilihan algoritma prediksi terbaik (XGBoost, Random Forest, CatBoost) beserta simulasi skor pada tabel ini.',
   },
 ];
 

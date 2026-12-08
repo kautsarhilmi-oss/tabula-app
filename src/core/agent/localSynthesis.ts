@@ -11,6 +11,8 @@ import type {
   TableSchema,
   ToolCallTrace,
 } from '../types';
+import type { CanonicalSuggestionIntent } from './suggestionIntent';
+import { classifyPromptIntentKey } from './suggestionIntent';
 import type { TraceBuffer } from './trace';
 
 function sanitizeMermaidLabel(raw: string): string {
@@ -235,92 +237,95 @@ export function buildContextualFollowUpSuggestions(
   const promptLower = currentPrompt.toLowerCase();
 
   const matchedNums = findMatchedColumns(promptLower, numericCols);
-
   const focusNum =
     matchedNums[0]?.name ??
     numericCols[0]?.name ??
     cols[0]?.name ??
     'data';
-  const distinctSecondNum = numericCols.find((c) => c.name !== focusNum)?.name;
-  const delayOrSkewCol =
-    numericCols.find((c) =>
-      /delay|distance|price|amount|income|fare|spend|label|score/i.test(c.name)
-    )?.name ?? focusNum;
 
-  const numPairLabel = distinctSecondNum
-    ? `${focusNum} dan ${distinctSecondNum}`
-    : focusNum;
-
-  const contextualPool: string[] = [];
+  const candidates: Array<{ intent: CanonicalSuggestionIntent; text: string }> = [];
 
   if (
     isId &&
-    /\b(kolom apa|tambah kolom|menambahkan kolom|saran kolom|ide kolom)\b/i.test(
-      promptLower
-    )
+    /\b(kolom apa|tambah kolom|menambahkan kolom|saran kolom|ide kolom)\b/i.test(promptLower) &&
+    !/\b(tambahkan kolom kategori_|berhasil ditambahkan)\b/i.test(promptLower)
   ) {
-    contextualPool.push(
-      `[🤖 Data Scientist: Model Prediksi ML] Tambahkan kolom kategori_${focusNum} dan status_${focusNum} ke tabel ${tableName}`,
-      `[📐 Data Analyst: Statistik & Uji H0] Jalankan analisis statistik lengkap & uji hipotesis (keputusan Tolak H0, arti p-value < 0.05, Welch's t-test, Cohen's d, dan grafik distribusi) pada ${tableName}`,
-      `[🧹 Data Engineer: Audit & ETL Data] Audit kualitas data (Data Hygiene Score), deteksi outlier ekstrem (1.5×IQR), cek nilai kosong/duplikat, dan buatkan pipeline pembersihan ETL (SQL & Python) untuk ${tableName}`,
-      `[📋 Admin & Eksekutif: Rekap & Laporan] Buatkan tabel rekapitulasi administrasi, daftar 10 baris prioritas teratas, serta ringkasan insight & rekomendasi strategis untuk Manager/BOD dari ${tableName}`
-    );
+    candidates.push({
+      intent: 'add_cols',
+      text: `[Simpan Kolom Baru] Tambahkan kolom kategori_${focusNum} dan status_${focusNum} ke tabel ${tableName}`,
+    });
   }
 
-  // Primary 4 Standardized Multi-Role Analytical Pillars (Data Analyst, Data Scientist, Data Engineer, Admin & Eksekutif)
-  contextualPool.push(
-    `[📐 Data Analyst: Statistik & Uji H0] Jalankan analisis statistik lengkap & uji hipotesis (keputusan Tolak H0, arti p-value < 0.05, Welch's t-test, Cohen's d, dan grafik distribusi) pada ${tableName}`,
-    `[🤖 Data Scientist: Model Prediksi ML] Rekomendasikan algoritma model prediksi terbaik (XGBoost, Random Forest, CatBoost, atau Regresi) beserta alasan pemilihannya, feature importance, simulasi prediksi, dan kode Python untuk ${tableName}`,
-    `[🧹 Data Engineer: Audit & ETL Data] Audit kualitas data (Data Hygiene Score), deteksi outlier ekstrem (1.5×IQR), cek nilai kosong/duplikat, dan buatkan pipeline pembersihan ETL (SQL & Python) untuk ${tableName}`,
-    `[📋 Admin & Eksekutif: Rekap & Laporan] Buatkan tabel rekapitulasi administrasi, daftar 10 baris prioritas teratas, serta ringkasan insight & rekomendasi strategis untuk Manager/BOD dari ${tableName}`,
-    // Secondary variations of the same 4 professional roles when one of the primary cards was just clicked
-    `[📐 Data Analyst: Statistik & Uji H0] Analisis perbandingan rata-rata vs median, rentang kuartil (IQR), dan uji signifikansi perbedaan kelompok pada kolom ${numPairLabel}`,
-    `[🤖 Data Scientist: Model Prediksi ML] Simulasikan segmentasi skor prediksi (${focusNum}) dan evaluasi matriks pemilihan algoritma Machine Learning pada ${tableName}`,
-    `[🧹 Data Engineer: Audit & ETL Data] Tampilkan grafik distribusi kuartil (1.5×IQR) dan periksa anomali atau nilai ekstrem pada kolom ${delayOrSkewCol}`,
-    `[📋 Admin & Eksekutif: Rekap & Laporan] Buatkan kerangka materi presentasi 5 slide dan draf laporan rekapitulasi manajemen dari data ${tableName}`
+  // 8 genuinely distinct analyses — each maps to a completely different handler & output!
+  candidates.push(
+    {
+      intent: 'audit_quality',
+      text: `[Cek Kualitas & Outlier] Audit kebersihan data, baris ganda, sel kosong, dan deteksi nilai ekstrem (1.5×IQR) pada ${tableName}`,
+    },
+    {
+      intent: 'correlations',
+      text: `[Cari Faktor Penentu] Urutkan kolom yang paling kuat memengaruhi hasil utama dengan analisis Korelasi Pearson pada ${tableName}`,
+    },
+    {
+      intent: 'hypothesis_test',
+      text: `[Uji Perbedaan Kelompok] Jalankan uji hipotesis statistik (Welch's t-test, p-value, dan Cohen's d) antar kelompok utama pada ${tableName}`,
+    },
+    {
+      intent: 'ml_model',
+      text: `[Rekomendasi Model Prediksi] Evaluasi matriks pemilihan algoritma prediksi terbaik (XGBoost, Random Forest, CatBoost) dan simulasi skor ${focusNum} pada ${tableName}`,
+    },
+    {
+      intent: 'exec_summary',
+      text: `[Ringkasan Eksekutif] Susun tabel rekapitulasi segmen dan rekomendasi tindakan strategis untuk Manajer dari ${tableName}`,
+    },
+    {
+      intent: 'top_rows',
+      text: `[10 Nilai Tertinggi] Tampilkan 10 baris nilai tertinggi berdasarkan kolom ${focusNum} dari ${tableName}`,
+    },
+    {
+      intent: 'slides_ppt',
+      text: `[Kerangka Presentasi] Buatkan kerangka materi presentasi 5 slide siap pakai berdasarkan temuan pada ${tableName}`,
+    },
+    {
+      intent: 'python_code',
+      text: `[Skrip Kode Python] Buatkan skrip kode Python (Pandas & visualisasi) siap jalan untuk mengolah ${tableName}`,
+    }
   );
 
+  // Track ALL intents already executed so we NEVER suggest another wording of an already-run analysis!
+  const executedIntents = new Set<CanonicalSuggestionIntent>();
   const stripPrefix = (s: string): string =>
     s
       .replace(/^\[[^\]]+\]\s*/, '')
       .toLowerCase()
       .replace(/\s+/g, ' ')
       .trim();
-  const extractBadge = (s: string): string => {
-    const m = s.match(/^\[([^\]]+)\]/);
-    return m ? (m[1] ?? '').toLowerCase().trim() : '';
-  };
+  const usedExactPrompts = new Set<string>();
 
-  const usedNormalized = new Set(
-    [...previousUserPrompts, currentPrompt].map(stripPrefix)
-  );
-  const usedBadges = new Set<string>();
+  for (const prev of [...previousUserPrompts, currentPrompt]) {
+    usedExactPrompts.add(stripPrefix(prev));
+    const key = classifyPromptIntentKey(prev);
+    if (key !== 'other') {
+      executedIntents.add(key);
+    }
+  }
 
   const selected: string[] = [];
-  for (const item of contextualPool) {
-    const norm = stripPrefix(item);
-    const badge = extractBadge(item);
-    if (
-      !usedNormalized.has(norm) &&
-      !usedBadges.has(badge) &&
-      !selected.includes(item)
-    ) {
-      selected.push(item);
-      if (badge) usedBadges.add(badge);
+  for (const cand of candidates) {
+    if (executedIntents.has(cand.intent)) {
+      continue;
     }
+    if (usedExactPrompts.has(stripPrefix(cand.text))) {
+      continue;
+    }
+    selected.push(cand.text);
+    executedIntents.add(cand.intent);
     if (selected.length >= 4) {
       break;
     }
   }
 
-  for (const item of contextualPool) {
-    if (selected.length >= 4) break;
-    if (!selected.includes(item)) {
-      selected.push(item);
-    }
-  }
-
-  return selected.slice(0, 4);
+  return selected;
 }
 
 export function ensureFollowUpSuggestionsBlock(
@@ -449,10 +454,17 @@ Feel free to ask anything—for example:
   }
 
   // ============================================================================
-  // INTENT 0B: PRESENTATION SLIDES / EMAIL DRAFT / 1-PARAGRAPH SUMMARY / THESIS / CODE
+  // INTENT 0B: STANDALONE PRESENTATION SLIDES / EMAIL DRAFT / 1-PARAGRAPH SUMMARY / THESIS / STANDALONE PYTHON SCRIPT
+  // (Never hijack full analytical pillars like Model Prediksi ML, Audit Kualitas, Uji Hipotesis, Korelasi, or Rekapitulasi!)
   // ============================================================================
+  const isAnalyticalPillarRequest =
+    /\b(model prediksi|algoritma|matriks pemilihan|simulasikan segmentasi|xgboost|random forest|catboost|feature importance|uji hipotesis|welch|t-test|cohen|audit kualitas|kebersihan data|hygiene|outlier|korelasi|pearson|faktor penentu|paling kuat memengaruhi|rekapitulasi|ringkasan eksekutif)\b/i.test(
+      promptLower
+    );
+
   if (
-    /\b(slide|ppt|powerpoint|presentasi|email|surat|memo|1 paragraf|satu paragraf|ringkas singkat|short summary|python|pandas|scikit|machine learning|script|kode|code|skripsi|tesis|thesis|judul penelitian)\b/i.test(
+    !isAnalyticalPillarRequest &&
+    /\b(slide|ppt|powerpoint|kerangka materi presentasi|email|surat|memo|1 paragraf|satu paragraf|ringkas singkat|short summary|python|pandas|scikit|script|skrip kode|judul penelitian)\b/i.test(
       promptLower
     )
   ) {
@@ -465,7 +477,7 @@ Feel free to ask anything—for example:
     const top2 = hypReport?.results[1];
 
     if (
-      /\b(python|pandas|scikit|machine learning|script|kode|code)\b/i.test(
+      /\b(python|pandas|scikit|script|skrip kode)\b/i.test(
         promptLower
       )
     ) {
@@ -663,6 +675,7 @@ Across **${schema.rowCount.toLocaleString()} records** in **\`${tableName}\`**, 
   // INTENT 0C: SHOW SPECIFIC ROWS / TOP N / BOTTOM N / FILTERING
   // ============================================================================
   if (
+    !/\b(rekapitulasi|ringkasan eksekutif|prioritas teratas|manajer|bod)\b/i.test(promptLower) &&
     /\b(tampilkan \d+|lihat \d+|cari \d+|top \d+|bottom \d+|10 nilai|10 baris|10 data|5 data|sample|contoh data|baris data|paling lama|paling jauh|paling tinggi|paling rendah|paling tua|paling muda|tertinggi|terendah|terlama|terjauh|daftar penumpang|siapa saja)\b/i.test(
       promptLower
     )
@@ -2030,6 +2043,7 @@ print(importances.head(10))
   // INTENT 2 (ADMIN & EKSEKUTIF): REKAPITULASI OPERASIONAL, TOP 10 PRIORITAS, MANAGER / BOD STRATEGY
   // ============================================================================
   if (
+    !/\b(korelasi|pearson|faktor penentu|paling kuat memengaruhi|paling memengaruhi)\b/i.test(promptLower) &&
     /\b(admin|eksekutif|rekapitulasi|rekap|10 baris prioritas|prioritas teratas|bod|board|direksi|manajemen|manager|manajer|atasan|pimpinan|bos|klien|masukan|saran|ide|input|rekomendasi|strategi|strategic|kesimpulan|keputusan|bisnis|business|action plan|masalah|pain point|mengapa|kenapa|why|buruk|terburuk|terbaik|lemah|rendah|urutkan|menarik|temuan|solusi|evaluasi|analyst|analisis|analisa|analyze|bedah|jelaskan|insight)\b/i.test(
       promptLower
     )

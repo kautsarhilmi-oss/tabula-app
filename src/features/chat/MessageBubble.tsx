@@ -1,6 +1,7 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { formatPrewarmedSchemas } from '../../core/agent/systemPrompt';
 import { formatAblationConfigLabel } from '../../core/agent/trace';
+import { dedupeSuggestionPrompts } from '../../core/agent/suggestionIntent';
 import {
   downloadChartsAsExcelWorkbook,
   extractMermaidBlocks,
@@ -55,10 +56,9 @@ export function MessageBubble({
   );
 
   const activeSuggestions = useMemo<string[]>(() => {
-    if (parsedSuggestions.length > 0) {
-      return parsedSuggestions.slice(0, 4);
-    }
-    return fallbackSuggestions.slice(0, 4);
+    const source =
+      parsedSuggestions.length > 0 ? parsedSuggestions : fallbackSuggestions;
+    return dedupeSuggestionPrompts(source, 4);
   }, [fallbackSuggestions, parsedSuggestions]);
 
   const traceList = message.traces ?? [];

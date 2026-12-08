@@ -43,7 +43,7 @@ export function extractSuggestionsFromContent(rawContent: string): {
 
   return {
     cleanContent,
-    suggestions: suggestions.slice(0, 4),
+    suggestions,
   };
 }
 
