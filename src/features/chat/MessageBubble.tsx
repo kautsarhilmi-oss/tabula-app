@@ -1084,10 +1084,10 @@ export function MessageBubble({
                   <button
                     type="button"
                     onClick={() => {
-                      downloadChartsAsExcelWorkbook(
+                      void downloadChartsAsExcelWorkbook(
                         mermaidChartCodes,
                         `ringkasan_grafik_${tables[0]?.tableName ?? 'data'}.xlsx`
-                      );
+                      ).catch((error: unknown) => window.alert(`Gagal menyiapkan Excel: ${error instanceof Error ? error.message : String(error)}`));
                     }}
                     style={{
                       display: 'inline-flex',

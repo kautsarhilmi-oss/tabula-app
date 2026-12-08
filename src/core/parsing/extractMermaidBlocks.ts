@@ -1,4 +1,3 @@
-import * as XLSX from 'xlsx';
 import type { MermaidBlockMatch } from '../types';
 
 export interface ParsedChartExportRow {
@@ -14,6 +13,63 @@ export interface ParsedMermaidChartData {
   title: string;
   chartType: string;
   rows: ParsedChartExportRow[];
+}
+
+export type ExcelExportCell = string | number | boolean | Date | null | { value: string | number | boolean | Date | null; formula?: string };
+
+export interface ExcelExportSheet {
+  name: string;
+  rows: ExcelExportCell[][];
+  columnWidths?: number[];
+}
+
+export function normalizeExcelSheetName(rawName: string, existing: string[] = []): string {
+  const base = rawName.replace(/[:\\/?*\[\]]/g, '_').replace(/^'+|'+$/g, '').slice(0, 31) || 'Sheet';
+  let candidate = base;
+  let suffix = 2;
+  while (existing.includes(candidate)) {
+    const tail = `_${suffix++}`;
+    candidate = `${base.slice(0, 31 - tail.length)}${tail}`;
+  }
+  return candidate;
+}
+
+export async function createExcelWorkbookBlob(sheets: ExcelExportSheet[], fileName: string): Promise<Blob> {
+  const { SheetWriter } = await import('@xlsxflow/core');
+  const writer = new SheetWriter({ properties: { creator: 'Tabula', title: fileName } });
+  const usedNames: string[] = [];
+  for (const sheet of sheets) {
+    const name = normalizeExcelSheetName(sheet.name, usedNames);
+    usedNames.push(name);
+    writer.addSheet(name, sheet.rows, {
+      columnWidths: sheet.columnWidths,
+      freezePanes: { row: 1, col: 0 },
+    });
+  }
+  return new Response(writer.write()).blob();
+}
+
+export async function downloadExcelWorkbook(sheets: ExcelExportSheet[], fileName: string): Promise<void> {
+  const blob = await createExcelWorkbookBlob(sheets, fileName);
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = fileName;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function objectRowsToExcelRows(rows: Array<Record<string, unknown>>): { headers: string[]; rows: ExcelExportCell[][] } {
+  const headers = Object.keys(rows[0] ?? {});
+  const values = rows.map((row) => headers.map((header): ExcelExportCell => {
+    const value = row[header];
+    if (value === null || value === undefined) return null;
+    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' || value instanceof Date) return value;
+    return String(value);
+  }));
+  return { headers, rows: [headers, ...values] };
 }
 
 function buildVisualBar(value: number, maxVal: number, pct: number): string {
@@ -170,21 +226,28 @@ export function downloadChartRowsAsCsv(code: string): void {
   URL.revokeObjectURL(url);
 }
 
-export function downloadChartsAsExcelWorkbook(
+export async function downloadChartsAsExcelWorkbook(
   codes: string[],
   customFileName?: string,
   fullDatasetRows?: Array<Record<string, unknown>>,
   datasetTableName?: string,
   auditNotesRows?: Array<Record<string, unknown>>
-): void {
-  const wb = XLSX.utils.book_new();
+): Promise<void> {
+  const sheets: ExcelExportSheet[] = [];
+  const usedSheetNames: string[] = [];
+  const addSheet = (rawName: string, rows: ExcelExportCell[][], columnWidths?: number[]): string => {
+    const name = normalizeExcelSheetName(rawName, usedSheetNames);
+    usedSheetNames.push(name);
+    sheets.push({ name, rows, columnWidths });
+    return name;
+  };
 
   // If full dataset rows are provided, add Sheet 1: Full Dataset with auto-sized columns
   if (fullDatasetRows && fullDatasetRows.length > 0) {
-    const dsSheet = XLSX.utils.json_to_sheet(fullDatasetRows);
-    const headers = Object.keys(fullDatasetRows[0] ?? {});
+    const dataset = objectRowsToExcelRows(fullDatasetRows);
+    const headers = dataset.headers;
     const sampleForWidth = fullDatasetRows.slice(0, 60);
-    dsSheet['!cols'] = headers.map((h) => {
+    const columnWidths = headers.map((h) => {
       let maxLen = h.length;
       for (const r of sampleForWidth) {
         const cellStr = r[h] === null || r[h] === undefined ? '' : String(r[h]);
@@ -194,46 +257,38 @@ export function downloadChartsAsExcelWorkbook(
       }
       return { wch: Math.min(38, Math.max(12, maxLen + 3)) };
     });
-    const sheetTitle = `Data_${(datasetTableName ?? 'Tabel').slice(0, 24)}`;
-    XLSX.utils.book_append_sheet(wb, dsSheet, sheetTitle);
+    const sheetTitle = addSheet(`Data_${(datasetTableName ?? 'Tabel').slice(0, 24)}`, dataset.rows, columnWidths.map((column) => column.wch));
 
     const numericColumns = headers.filter((header) =>
       sampleForWidth.some((row) => typeof row[header] === 'number' && Number.isFinite(row[header] as number))
     );
-    const summaryRows: Array<Array<string | number | XLSX.CellObject>> = [
+    const summaryRows: ExcelExportCell[][] = [
       ['Ringkasan Eksekutif', 'Nilai'],
       ['Dataset', datasetTableName ?? 'Tabel'],
-      ['Jumlah baris', { t: 'n', f: `ROWS('${sheetTitle.replace(/'/g, "''")}'!A2:A${fullDatasetRows.length + 1})` }],
+      ['Jumlah baris', { value: null, formula: `=ROWS('${sheetTitle.replace(/'/g, "''")}'!A2:A${fullDatasetRows.length + 1})` }],
       ['Jumlah kolom', headers.length],
       [],
       ['Kolom numerik', 'Jumlah (SUM)', 'Rata-rata (AVERAGE)', 'Minimum', 'Maksimum'],
     ];
     for (const header of numericColumns) {
       const colIndex = headers.indexOf(header);
-      const colLetter = XLSX.utils.encode_col(colIndex);
+      const colLetter = excelColumnName(colIndex);
       const range = `'${sheetTitle.replace(/'/g, "''")}'!${colLetter}2:${colLetter}${fullDatasetRows.length + 1}`;
       summaryRows.push([
         header,
-        { t: 'n', f: `SUM(${range})` },
-        { t: 'n', f: `AVERAGE(${range})` },
-        { t: 'n', f: `MIN(${range})` },
-        { t: 'n', f: `MAX(${range})` },
+        { value: null, formula: `=SUM(${range})` },
+        { value: null, formula: `=AVERAGE(${range})` },
+        { value: null, formula: `=MIN(${range})` },
+        { value: null, formula: `=MAX(${range})` },
       ]);
     }
-    const summarySheet = XLSX.utils.aoa_to_sheet(summaryRows);
-    summarySheet['!cols'] = [{ wch: 28 }, { wch: 20 }, { wch: 24 }, { wch: 18 }, { wch: 18 }];
-    XLSX.utils.book_append_sheet(wb, summarySheet, 'Ringkasan_Eksekutif');
+    addSheet('Ringkasan_Eksekutif', summaryRows, [28, 20, 24, 18, 18]);
   }
 
   // Sheet 2: Methodological & Data Audit Trail (for Manager / Thesis Accountability)
   if (auditNotesRows && auditNotesRows.length > 0) {
-    const auditSheet = XLSX.utils.json_to_sheet(auditNotesRows);
-    auditSheet['!cols'] = [
-      { wch: 28 }, // Bagian / Parameter
-      { wch: 28 }, // Nilai / Kolom
-      { wch: 74 }, // Metode & Alasan Statistik (Penjelasan untuk Manajer)
-    ];
-    XLSX.utils.book_append_sheet(wb, auditSheet, 'Catatan_Metode_Audit');
+    const audit = objectRowsToExcelRows(auditNotesRows);
+    addSheet('Catatan_Metode_Audit', audit.rows, [28, 28, 74]);
   }
 
   // Collect all chart rows into a consolidated Chart Sheet + individual Chart Sheets
@@ -246,19 +301,11 @@ export function downloadChartsAsExcelWorkbook(
   });
 
   if (allChartRows.length > 0) {
-    const chartSheet = XLSX.utils.json_to_sheet(allChartRows);
-    chartSheet['!cols'] = [
-      { wch: 34 }, // Judul_Grafik
-      { wch: 14 }, // Tipe_Grafik
-      { wch: 28 }, // Kategori
-      { wch: 16 }, // Nilai
-      { wch: 16 }, // Persentase_Pct
-      { wch: 32 }, // Visual_Bar_Excel
-    ];
-    XLSX.utils.book_append_sheet(wb, chartSheet, 'Grafik_&_Bar_Chart');
+    const chart = objectRowsToExcelRows(allChartRows as unknown as Array<Record<string, unknown>>);
+    addSheet('Grafik_&_Bar_Chart', chart.rows, [34, 14, 28, 16, 16, 32]);
   }
 
-  if (wb.SheetNames.length === 0) {
+  if (sheets.length === 0) {
     return;
   }
 
@@ -267,7 +314,18 @@ export function downloadChartsAsExcelWorkbook(
     (datasetTableName
       ? `${datasetTableName}_beserta_grafik.xlsx`
       : `data_grafik_chart_${Date.now()}.xlsx`);
-  XLSX.writeFile(wb, outFileName);
+  await downloadExcelWorkbook(sheets, outFileName);
+}
+
+export function excelColumnName(index: number): string {
+  let value = index + 1;
+  let name = '';
+  while (value > 0) {
+    const remainder = (value - 1) % 26;
+    name = String.fromCharCode(65 + remainder) + name;
+    value = Math.floor((value - 1) / 26);
+  }
+  return name;
 }
 
 const ANY_FENCED_BLOCK_REGEX = /```([a-zA-Z0-9_-]*[^\r\n]*)\r?\n([\s\S]*?)```/g;

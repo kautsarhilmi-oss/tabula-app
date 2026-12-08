@@ -14,6 +14,7 @@
   "dependencies": {
     "@ai-sdk/deepseek": "^1.0.0",
     "@duckdb/duckdb-wasm": "^1.29.0",
+    "@xlsxflow/core": "^1.2.1",
     "ai": "^5.0.0",
     "apache-arrow": "^17.0.0",
     "dompurify": "^3.2.6",
@@ -22,7 +23,6 @@
     "react-dom": "^18.3.1",
     "react-markdown": "^9.0.1",
     "remark-gfm": "^4.0.0",
-    "xlsx": "^0.18.5",
     "zod": "^3.24.1"
   },
   "devDependencies": {

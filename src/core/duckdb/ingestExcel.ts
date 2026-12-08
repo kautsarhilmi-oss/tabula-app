@@ -1,4 +1,3 @@
-import * as XLSX from 'xlsx';
 import type { DuckDBSession, ScalarValue, TableSummaryInfo } from '../types';
 import { quoteIdent, sanitizeIdentifier } from './ingestCSV';
 
@@ -11,27 +10,20 @@ export async function ingestExcel(
   if (file.size > maxUploadBytes) {
     throw new Error('Berkas Excel terlalu besar. Batas impor saat ini 50 MB.');
   }
-  const arrayBuffer = await file.arrayBuffer();
-  const workbook = XLSX.read(arrayBuffer, {
-    type: 'array',
-    cellDates: true,
-    // Spreadsheet formulas are not needed for data analysis; import cached values only.
-    cellFormula: false,
-    bookVBA: false,
-  });
+  const { createBlobReader, SheetReader, sheetToJson } = await import('@xlsxflow/core');
+  const reader = new SheetReader();
+  const fileReader = createBlobReader(file);
+  try {
+  const workbook = await reader.readWorkbook(fileReader, { maxUncompressedBytes: maxUploadBytes });
   const summaries: TableSummaryInfo[] = [];
   const usedNames = new Set<string>();
 
-  for (const sheetName of workbook.SheetNames) {
-    const sheet = workbook.Sheets[sheetName];
-    if (!sheet) {
-      continue;
-    }
-
-    const rawRows = XLSX.utils.sheet_to_json<Record<string, ScalarValue | Date>>(sheet, {
-      defval: null,
-      raw: true,
+  for (const { name: sheetName } of workbook.sheets) {
+    const parsedRows = await reader.parse(fileReader, {
+      sheetName,
+      maxUncompressedBytes: maxUploadBytes,
     });
+    const rawRows = await sheetToJson<Record<string, ScalarValue | Date>>(parsedRows);
 
     const normalizedRows: Record<string, ScalarValue>[] = rawRows.map((row) => {
       const normalized: Record<string, ScalarValue> = {};
@@ -102,4 +94,7 @@ export async function ingestExcel(
   }
 
   return summaries;
+  } finally {
+    await fileReader.close();
+  }
 }

@@ -6,7 +6,6 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import type { CellObject } from 'xlsx';
 import { runAgentTurn } from '../core/agent/runAgentTurn';
 import { buildStandardizedBenchmarkSuite } from '../core/agent/systemPrompt';
 import {
@@ -47,7 +46,14 @@ import {
 import { listTables } from '../core/duckdb/listTables';
 import { extractArrowRowsNormalized } from '../core/duckdb/runSQL';
 import { createSampleCsvFile } from '../core/duckdb/sampleDataset';
-import { downloadChartsAsExcelWorkbook } from '../core/parsing/extractMermaidBlocks';
+import {
+  downloadChartsAsExcelWorkbook,
+  downloadExcelWorkbook,
+  excelColumnName,
+  normalizeExcelSheetName,
+  type ExcelExportCell,
+  type ExcelExportSheet,
+} from '../core/parsing/extractMermaidBlocks';
 import { clearQualityAuditCache } from '../core/profiling/auditQuality';
 import { clearProfileCache, profileTable } from '../core/profiling/profileTable';
 import type {
@@ -614,7 +620,11 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
       const tableToExport = targetTableName ?? tables[0]?.tableName;
       if (!dbSession || !tableToExport) {
         if (chartCodes.length > 0) {
-          downloadChartsAsExcelWorkbook(chartCodes);
+          try {
+            await downloadChartsAsExcelWorkbook(chartCodes);
+          } catch (err: unknown) {
+            setUploadError(`Gagal menyiapkan Excel: ${err instanceof Error ? err.message : String(err)}`);
+          }
         }
         return;
       }
@@ -705,7 +715,7 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
           }
         }
 
-        downloadChartsAsExcelWorkbook(
+        await downloadChartsAsExcelWorkbook(
           chartCodes,
           chartCodes.length > 0
             ? `${tableToExport}_lengkap_dan_grafik.xlsx`
@@ -725,38 +735,31 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
   const downloadAllTablesExcel = useCallback(async (): Promise<void> => {
     if (!dbSession || tables.length === 0) return;
     try {
-      const XLSX = await import('xlsx');
-      const workbook = XLSX.utils.book_new();
-      const summary: Array<Array<string | number | CellObject>> = [['Tabel / Metrik', 'Jumlah baris', 'Jumlah kolom', 'Jumlah (SUM)', 'Rata-rata (AVERAGE)']];
+      const sheets: ExcelExportSheet[] = [];
+      const usedNames: string[] = [];
+      const summary: ExcelExportCell[][] = [['Tabel / Metrik', 'Jumlah baris', 'Jumlah kolom', 'Jumlah (SUM)', 'Rata-rata (AVERAGE)']];
       for (const table of tables) {
         const result = await dbSession.conn.query(`SELECT * FROM ${quoteIdent(table.tableName)} LIMIT 100000;`);
         const { rows } = extractArrowRowsNormalized(result);
-        const sheetName = table.tableName.slice(0, 31);
-        const dataSheet = XLSX.utils.json_to_sheet(rows);
-        XLSX.utils.book_append_sheet(workbook, dataSheet, sheetName);
         const columns = Object.keys(rows[0] ?? {});
+        const sheetName = normalizeExcelSheetName(table.tableName, usedNames);
+        usedNames.push(sheetName);
+        sheets.push({ name: sheetName, rows: [columns, ...rows.map((row) => columns.map((column) => row[column] ?? null))] });
         const numeric = columns.filter((column) => rows.slice(0, 60).some((row) => typeof row[column] === 'number'));
-        summary.push([sheetName, { t: 'n', f: `ROWS('${sheetName.replace(/'/g, "''")}'!A2:A${rows.length + 1})` }, columns.length]);
+        summary.push([sheetName, { value: null, formula: `=ROWS('${sheetName.replace(/'/g, "''")}'!A2:A${rows.length + 1})` }, columns.length]);
         for (const column of numeric) {
           const index = columns.indexOf(column);
-          const letter = XLSX.utils.encode_col(index);
+          const letter = excelColumnName(index);
           const formulaRange = `'${sheetName.replace(/'/g, "''")}'!${letter}2:${letter}${rows.length + 1}`;
-          summary.push([`  ${column}`, '', '', { t: 'n', f: `SUM(${formulaRange})` }, { t: 'n', f: `AVERAGE(${formulaRange})` }]);
+          summary.push([`  ${column}`, '', '', { value: null, formula: `=SUM(${formulaRange})` }, { value: null, formula: `=AVERAGE(${formulaRange})` }]);
         }
       }
       if (uploadMetadata?.sources?.length) {
-        const sourceSheet = XLSX.utils.json_to_sheet(uploadMetadata.sources.map((source) => ({
-          Nama_Berkas: source.name,
-          URL_Sumber: source.url,
-          Waktu_Pengambilan: source.fetchedAt,
-          SHA256_Berkas_Sumber: source.sha256,
-        })));
-        XLSX.utils.book_append_sheet(workbook, sourceSheet, 'Sumber_Data');
+        const sources = uploadMetadata.sources.map((source) => [source.name, source.url, source.fetchedAt, source.sha256]);
+        sheets.push({ name: normalizeExcelSheetName('Sumber_Data', usedNames), rows: [['Nama Berkas', 'URL Sumber', 'Waktu Pengambilan', 'SHA-256 Sumber'], ...sources] });
       }
-      const summarySheet = XLSX.utils.aoa_to_sheet(summary);
-      summarySheet['!cols'] = [{ wch: 32 }, { wch: 20 }, { wch: 18 }, { wch: 20 }, { wch: 24 }];
-      XLSX.utils.book_append_sheet(workbook, summarySheet, 'Ringkasan_Eksekutif');
-      XLSX.writeFile(workbook, 'tabula_semua_dataset.xlsx');
+      sheets.push({ name: normalizeExcelSheetName('Ringkasan_Eksekutif', usedNames), rows: summary, columnWidths: [32, 20, 18, 20, 24] });
+      await downloadExcelWorkbook(sheets, 'tabula_semua_dataset.xlsx');
     } catch (error) {
       setUploadError(`Gagal mengekspor semua dataset: ${error instanceof Error ? error.message : String(error)}`);
     }

@@ -258,7 +258,8 @@ export function MermaidBlock({ code }: MermaidBlockProps): React.ReactElement {
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '_')
       .slice(0, 36);
-    downloadChartsAsExcelWorkbook([code], `grafik_${safeName || 'chart'}.xlsx`);
+    void downloadChartsAsExcelWorkbook([code], `grafik_${safeName || 'chart'}.xlsx`)
+      .catch((error: unknown) => setRenderError(error instanceof Error ? error.message : String(error)));
   }, [code, parsedChart.title]);
 
   const handleDownloadCsv = useCallback((): void => {
