@@ -6,6 +6,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import type { CellObject } from 'xlsx';
 import { runAgentTurn } from '../core/agent/runAgentTurn';
 import { buildStandardizedBenchmarkSuite } from '../core/agent/systemPrompt';
 import {
@@ -87,6 +88,7 @@ export interface SessionContextValue {
   setAblationConfig: React.Dispatch<React.SetStateAction<AblationConfig>>;
   uploadFile: (file: File) => Promise<void>;
   appendUploadFile: (file: File) => Promise<void>;
+  importPublicCsv: (sourceUrl: string) => Promise<void>;
   loadSampleDataset: () => Promise<void>;
   isCleaningTable: boolean;
   canUndoClean: boolean;
@@ -104,6 +106,7 @@ export interface SessionContextValue {
   exportTraceJson: () => void;
   exportBenchmarkCsv: () => void;
   exportReproducibleMarkdown: () => void;
+  exportReproducibleDoc: () => void;
   exportResultsPdf: () => void;
   deleteSession: () => Promise<void>;
 }
@@ -270,8 +273,8 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
 
       try {
         const lowerName = file.name.toLowerCase();
-        if (!lowerName.endsWith('.csv') && !lowerName.endsWith('.xlsx') && !lowerName.endsWith('.xls')) {
-          throw new Error('Unsupported file format. Please drop a .csv or .xlsx file.');
+        if (!lowerName.endsWith('.csv') && !lowerName.endsWith('.tsv') && !lowerName.endsWith('.xlsx') && !lowerName.endsWith('.xls')) {
+          throw new Error('Format tidak didukung. Pilih CSV, TSV, XLSX, atau XLS.');
         }
         if (!append) {
           const existing = await listTables(dbSession);
@@ -282,7 +285,7 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
         const uniquePrefix = append
           ? `${sanitizeIdentifier(file.name)}_${Date.now()}_`
           : '';
-        if (lowerName.endsWith('.csv')) {
+        if (lowerName.endsWith('.csv') || lowerName.endsWith('.tsv')) {
           await ingestCSV(
             dbSession,
             file,
@@ -317,13 +320,14 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
         setLastCleanResult(null);
         clearDerivedColumnAuditLog();
         setTables(allTables);
-        setUploadMetadata({
-          fileName: append && uploadMetadata ? `${uploadMetadata.fileName}, ${file.name}` : file.name,
-          fileSize: append && uploadMetadata ? uploadMetadata.fileSize + file.size : file.size,
+        setUploadMetadata((previous) => ({
+          fileName: append && previous ? `${previous.fileName}, ${file.name}` : file.name,
+          fileSize: append && previous ? previous.fileSize + file.size : file.size,
           sha256: sessionSha256,
           uploadedAt: new Date().toISOString(),
           tables: allTables,
-        });
+          sources: append ? previous?.sources : undefined,
+        }));
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
         setUploadError(message);
@@ -342,6 +346,61 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
   const appendUploadFile = useCallback(async (file: File): Promise<void> => {
     await uploadFile(file, true);
   }, [uploadFile]);
+
+  const importPublicCsv = useCallback(async (sourceUrl: string): Promise<void> => {
+    let parsed: URL;
+    try {
+      parsed = new URL(sourceUrl.trim());
+    } catch {
+      setUploadError('Tautan sumber tidak valid.');
+      return;
+    }
+    const host = parsed.hostname.toLowerCase();
+    const bareHost = host.replace(/^\[|\]$/g, '');
+    const ipv4 = bareHost.split('.').map(Number);
+    const privateIpv4 = ipv4.length === 4 && ipv4.every((part) => Number.isInteger(part) && part >= 0 && part <= 255) &&
+      (ipv4[0] === 0 || ipv4[0] === 10 || ipv4[0] === 127 || ipv4[0] >= 224 ||
+       (ipv4[0] === 169 && ipv4[1] === 254) ||
+       (ipv4[0] === 172 && ipv4[1] >= 16 && ipv4[1] <= 31) ||
+       (ipv4[0] === 192 && ipv4[1] === 168));
+    const localIpv6 = bareHost === '::1' || /^(fc|fd|fe80:)/i.test(bareHost);
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password ||
+        bareHost === 'localhost' || bareHost.endsWith('.localhost') || bareHost.endsWith('.local') ||
+        privateIpv4 || localIpv6) {
+      setUploadError('Gunakan tautan HTTPS publik tanpa kredensial dan bukan alamat lokal.');
+      return;
+    }
+    try {
+      const response = await fetch(parsed.href, { mode: 'cors', redirect: 'error' });
+      if (!response.ok) throw new Error(`Server sumber menjawab ${response.status}.`);
+      const length = Number(response.headers.get('content-length') ?? 0);
+      if (length > 50 * 1024 * 1024) throw new Error('Sumber melebihi batas 50 MB.');
+      const body = await response.text();
+      if (body.length > 50 * 1024 * 1024) throw new Error('Sumber melebihi batas 50 MB.');
+      const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
+      if (!/\.((csv)|(tsv))($|[?#])/i.test(parsed.pathname + parsed.search) &&
+          !contentType.includes('csv') && !contentType.includes('tab-separated-values')) {
+        throw new Error('Tautan harus mengarah langsung ke berkas CSV atau TSV publik.');
+      }
+      const baseName = decodeURIComponent(parsed.pathname.split('/').pop() || 'sumber-publik.csv');
+      const ext = /\.tsv$/i.test(baseName) ? '.tsv' : '.csv';
+      const file = new File([body], baseName.includes('.') ? baseName : `${baseName}${ext}`, { type: contentType || 'text/csv' });
+      const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+      const sha256 = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+      const beforeNames = new Set(tables.map((table) => table.tableName));
+      await uploadFile(file, true);
+      const afterTables = dbSession ? await listTables(dbSession) : [];
+      if (!afterTables.some((table) => !beforeNames.has(table.tableName))) {
+        throw new Error('Berkas tidak berhasil dimuat sebagai tabel.');
+      }
+      setUploadMetadata((previous) => previous ? {
+        ...previous,
+        sources: [...(previous.sources ?? []), { name: file.name, url: parsed.href, fetchedAt: new Date().toISOString(), sha256 }],
+      } : previous);
+    } catch (error) {
+      setUploadError(`Gagal mengambil sumber publik: ${error instanceof Error ? error.message : String(error)}. Sumber harus mengizinkan akses CORS.`);
+    }
+  }, [dbSession, tables, uploadFile]);
 
   const autoCleanActiveTable = useCallback(async (): Promise<AutoCleanResult | null> => {
     const activeSchema = tableSchemas[0];
@@ -574,6 +633,13 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
             Metode_Dan_Alasan: `Diekspor pada ${new Date().toLocaleString('id-ID')} (${normalizedRows.length.toLocaleString()} baris aktif, ${activeSchema?.columns.length ?? Object.keys(normalizedRows[0] ?? {}).length} kolom). Diproses 100% lokal di browser.`,
           },
         ];
+        for (const source of uploadMetadata?.sources ?? []) {
+          auditRows.push({
+            Bagian: 'Sumber Data Publik',
+            Target_Atau_Nilai: source.name,
+            Metode_Dan_Alasan: `URL: ${source.url} | Diambil: ${source.fetchedAt} | SHA-256 berkas sumber: ${source.sha256}`,
+          });
+        }
 
         if (lastCleanResult && lastCleanResult.tableName === tableToExport) {
           auditRows.push({
@@ -653,7 +719,7 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
         setUploadError(`Failed to export Excel workbook: ${message}`);
       }
     },
-    [dbSession, lastCleanResult, tableSchemas, tables]
+    [dbSession, lastCleanResult, tableSchemas, tables, uploadMetadata]
   );
 
   const downloadAllTablesExcel = useCallback(async (): Promise<void> => {
@@ -661,16 +727,40 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
     try {
       const XLSX = await import('xlsx');
       const workbook = XLSX.utils.book_new();
+      const summary: Array<Array<string | number | CellObject>> = [['Tabel / Metrik', 'Jumlah baris', 'Jumlah kolom', 'Jumlah (SUM)', 'Rata-rata (AVERAGE)']];
       for (const table of tables) {
         const result = await dbSession.conn.query(`SELECT * FROM ${quoteIdent(table.tableName)} LIMIT 100000;`);
         const { rows } = extractArrowRowsNormalized(result);
-        XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(rows), table.tableName.slice(0, 31));
+        const sheetName = table.tableName.slice(0, 31);
+        const dataSheet = XLSX.utils.json_to_sheet(rows);
+        XLSX.utils.book_append_sheet(workbook, dataSheet, sheetName);
+        const columns = Object.keys(rows[0] ?? {});
+        const numeric = columns.filter((column) => rows.slice(0, 60).some((row) => typeof row[column] === 'number'));
+        summary.push([sheetName, { t: 'n', f: `ROWS('${sheetName.replace(/'/g, "''")}'!A2:A${rows.length + 1})` }, columns.length]);
+        for (const column of numeric) {
+          const index = columns.indexOf(column);
+          const letter = XLSX.utils.encode_col(index);
+          const formulaRange = `'${sheetName.replace(/'/g, "''")}'!${letter}2:${letter}${rows.length + 1}`;
+          summary.push([`  ${column}`, '', '', { t: 'n', f: `SUM(${formulaRange})` }, { t: 'n', f: `AVERAGE(${formulaRange})` }]);
+        }
       }
+      if (uploadMetadata?.sources?.length) {
+        const sourceSheet = XLSX.utils.json_to_sheet(uploadMetadata.sources.map((source) => ({
+          Nama_Berkas: source.name,
+          URL_Sumber: source.url,
+          Waktu_Pengambilan: source.fetchedAt,
+          SHA256_Berkas_Sumber: source.sha256,
+        })));
+        XLSX.utils.book_append_sheet(workbook, sourceSheet, 'Sumber_Data');
+      }
+      const summarySheet = XLSX.utils.aoa_to_sheet(summary);
+      summarySheet['!cols'] = [{ wch: 32 }, { wch: 20 }, { wch: 18 }, { wch: 20 }, { wch: 24 }];
+      XLSX.utils.book_append_sheet(workbook, summarySheet, 'Ringkasan_Eksekutif');
       XLSX.writeFile(workbook, 'tabula_semua_dataset.xlsx');
     } catch (error) {
       setUploadError(`Gagal mengekspor semua dataset: ${error instanceof Error ? error.message : String(error)}`);
     }
-  }, [dbSession, tables]);
+  }, [dbSession, tables, uploadMetadata]);
 
   const abortGeneration = useCallback((): void => {
     benchmarkAbortRef.current = true;
@@ -1053,6 +1143,29 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
     setHasExportedTrace(true);
   }, [ablationConfig, messages, uploadMetadata]);
 
+  const exportReproducibleDoc = useCallback((): void => {
+    const report = formatReproducibleMarkdownReport({
+      messages,
+      datasetName: uploadMetadata?.fileName ?? 'dataset',
+      datasetSizeBytes: uploadMetadata?.fileSize ?? 0,
+      datasetSha256: uploadMetadata?.sha256,
+      ablationConfig,
+    });
+    const escapeHtml = (value: string): string => value.replace(/[&<>\"]/g, (char) =>
+      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[char] ?? char
+    );
+    const html = `<!doctype html><html lang="id"><meta charset="utf-8"><title>Laporan Analisis Tabula</title><style>body{font:11pt Calibri,Arial,sans-serif;line-height:1.5}pre{white-space:pre-wrap;font:inherit}</style><h1>Laporan Analisis Tabula</h1><pre>${escapeHtml(report)}</pre></html>`;
+    const blob = new Blob(['\ufeff', html], { type: 'application/msword;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `laporan-analisis-tabula-${new Date().toISOString().slice(0, 10)}.doc`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+  }, [ablationConfig, messages, uploadMetadata]);
+
   const deleteSession = useCallback(async (): Promise<void> => {
     benchmarkAbortRef.current = true;
     setIsRunningBenchmarkSuite(false);
@@ -1099,6 +1212,7 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
     isUploading,
     uploadError,
     appendUploadFile,
+    importPublicCsv,
     messages,
     isStreaming,
     queuedPrompts,
@@ -1132,6 +1246,7 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
     exportTraceJson,
     exportBenchmarkCsv,
     exportReproducibleMarkdown,
+    exportReproducibleDoc,
     exportResultsPdf,
     deleteSession,
   };

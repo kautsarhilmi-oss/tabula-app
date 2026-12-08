@@ -304,6 +304,7 @@ export interface UploadMetadata {
   sha256: string;
   uploadedAt: string;
   tables: TableSummaryInfo[];
+  sources?: Array<{ name: string; url: string; fetchedAt: string; sha256: string }>;
 }
 
 export interface MermaidBlockMatch {

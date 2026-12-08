@@ -196,6 +196,33 @@ export function downloadChartsAsExcelWorkbook(
     });
     const sheetTitle = `Data_${(datasetTableName ?? 'Tabel').slice(0, 24)}`;
     XLSX.utils.book_append_sheet(wb, dsSheet, sheetTitle);
+
+    const numericColumns = headers.filter((header) =>
+      sampleForWidth.some((row) => typeof row[header] === 'number' && Number.isFinite(row[header] as number))
+    );
+    const summaryRows: Array<Array<string | number | XLSX.CellObject>> = [
+      ['Ringkasan Eksekutif', 'Nilai'],
+      ['Dataset', datasetTableName ?? 'Tabel'],
+      ['Jumlah baris', { t: 'n', f: `ROWS('${sheetTitle.replace(/'/g, "''")}'!A2:A${fullDatasetRows.length + 1})` }],
+      ['Jumlah kolom', headers.length],
+      [],
+      ['Kolom numerik', 'Jumlah (SUM)', 'Rata-rata (AVERAGE)', 'Minimum', 'Maksimum'],
+    ];
+    for (const header of numericColumns) {
+      const colIndex = headers.indexOf(header);
+      const colLetter = XLSX.utils.encode_col(colIndex);
+      const range = `'${sheetTitle.replace(/'/g, "''")}'!${colLetter}2:${colLetter}${fullDatasetRows.length + 1}`;
+      summaryRows.push([
+        header,
+        { t: 'n', f: `SUM(${range})` },
+        { t: 'n', f: `AVERAGE(${range})` },
+        { t: 'n', f: `MIN(${range})` },
+        { t: 'n', f: `MAX(${range})` },
+      ]);
+    }
+    const summarySheet = XLSX.utils.aoa_to_sheet(summaryRows);
+    summarySheet['!cols'] = [{ wch: 28 }, { wch: 20 }, { wch: 24 }, { wch: 18 }, { wch: 18 }];
+    XLSX.utils.book_append_sheet(wb, summarySheet, 'Ringkasan_Eksekutif');
   }
 
   // Sheet 2: Methodological & Data Audit Trail (for Manager / Thesis Accountability)

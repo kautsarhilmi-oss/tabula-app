@@ -90,6 +90,7 @@ export function TracePanel({
     exportBenchmarkCsv,
     exportTraceJson,
     exportReproducibleMarkdown,
+    exportReproducibleDoc,
   } = useSession();
 
   const benchmarkRows = useMemo(
@@ -245,6 +246,21 @@ export function TracePanel({
               }}
             >
               Unduh Riwayat (.md)
+            </button>
+
+            <button
+              type="button"
+              onClick={exportReproducibleDoc}
+              disabled={benchmarkRows.length === 0}
+              style={{
+                padding: '6px 11px', borderRadius: '6px',
+                border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-card)',
+                color: benchmarkRows.length === 0 ? 'var(--text-muted)' : 'var(--text-secondary)',
+                fontSize: '12px', fontWeight: 500,
+                cursor: benchmarkRows.length === 0 ? 'not-allowed' : 'pointer',
+              }}
+            >
+              Unduh Laporan (.doc)
             </button>
 
             <button

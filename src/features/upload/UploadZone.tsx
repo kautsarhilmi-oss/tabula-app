@@ -2,7 +2,7 @@ import React, { useCallback, useRef } from 'react';
 import { useSession } from '../SessionProvider';
 
 export function UploadZone(): React.ReactElement {
-  const { uploadFile, appendUploadFile, isUploading, isDbReady } = useSession();
+  const { uploadFile, appendUploadFile, importPublicCsv, isUploading, isDbReady } = useSession();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const appendModeRef = useRef(false);
 
@@ -37,7 +37,7 @@ export function UploadZone(): React.ReactElement {
       <input
         ref={fileInputRef}
         type="file"
-        accept=".csv,.xlsx,.xls"
+        accept=".csv,.tsv,.xlsx,.xls"
         multiple
         onChange={onInputChange}
         style={{ display: 'none' }}
@@ -99,6 +99,20 @@ export function UploadZone(): React.ReactElement {
         }}
       >
         <span style={{ fontSize: 10, fontWeight: 700 }}>+2</span>
+      </button>
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => {
+          if (disabled) return;
+          const sourceUrl = window.prompt('Tempel tautan HTTPS langsung ke berkas CSV/TSV publik. Tautan dan waktu pengambilan dicatat pada audit ekspor.');
+          if (sourceUrl?.trim()) void importPublicCsv(sourceUrl);
+        }}
+        title="Impor data pembanding dari sumber publik CSV/TSV"
+        aria-label="Impor sumber publik"
+        style={{ height: '32px', borderRadius: '6px', border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-muted)', color: disabled ? 'var(--text-muted)' : 'var(--text-secondary)', padding: '0 7px', fontSize: '10px', cursor: disabled ? 'not-allowed' : 'pointer', flexShrink: 0 }}
+      >
+        URL publik
       </button>
     </>
   );

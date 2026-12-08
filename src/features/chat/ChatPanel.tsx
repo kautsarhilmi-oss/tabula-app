@@ -2129,7 +2129,7 @@ export function ChatPanel(): React.ReactElement {
                   <input
                     ref={emptyFileInputRef}
                     type="file"
-                    accept=".csv,.xlsx,.xls"
+                    accept=".csv,.tsv,.xlsx,.xls"
                     multiple
                     style={{ display: 'none' }}
                     onChange={(e) => {

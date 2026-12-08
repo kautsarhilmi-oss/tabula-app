@@ -65,7 +65,7 @@ export function UploadStatus(): React.ReactElement | null {
         <>
           <button type="button" onClick={() => void downloadAllTablesExcel()} disabled={isStreaming}
             style={{ border: '1px solid var(--border-strong)', background: 'var(--bg-card)', color: 'var(--text-secondary)', borderRadius: 5, padding: '2px 7px', fontSize: 11, cursor: isStreaming ? 'not-allowed' : 'pointer' }}>
-            Ekspor semua tabel
+            Excel semua tabel
           </button>
         </>
       )}
