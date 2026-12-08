@@ -4,7 +4,8 @@ import { quoteIdent, sanitizeIdentifier } from './ingestCSV';
 
 export async function ingestExcel(
   session: DuckDBSession,
-  file: File
+  file: File,
+  tablePrefix = ''
 ): Promise<TableSummaryInfo[]> {
   const maxUploadBytes = 50 * 1024 * 1024;
   if (file.size > maxUploadBytes) {
@@ -52,7 +53,7 @@ export async function ingestExcel(
       return normalized;
     });
 
-    let baseTableName = sanitizeIdentifier(sheetName);
+    let baseTableName = sanitizeIdentifier(`${tablePrefix}${sheetName}`);
     if (usedNames.has(baseTableName)) {
       let suffix = 2;
       while (usedNames.has(`${baseTableName}_${suffix}`)) {

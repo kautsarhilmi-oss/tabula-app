@@ -23,9 +23,10 @@ export function quoteIdent(identifier: string): string {
 
 export async function ingestCSV(
   session: DuckDBSession,
-  file: File
+  file: File,
+  tableNameOverride?: string
 ): Promise<TableSummaryInfo> {
-  const tableName = sanitizeIdentifier(file.name);
+  const tableName = tableNameOverride ?? sanitizeIdentifier(file.name);
   const virtualFileName = `__upload_${Date.now()}_${file.name}`;
   const buffer = new Uint8Array(await file.arrayBuffer());
 

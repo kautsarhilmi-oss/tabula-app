@@ -2,27 +2,29 @@ import React, { useCallback, useRef } from 'react';
 import { useSession } from '../SessionProvider';
 
 export function UploadZone(): React.ReactElement {
-  const { uploadFile, isUploading, isDbReady } = useSession();
+  const { uploadFile, appendUploadFile, isUploading, isDbReady } = useSession();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const appendModeRef = useRef(false);
 
   const handleFiles = useCallback(
-    async (files: FileList | null): Promise<void> => {
+    async (files: FileList | null, append = false): Promise<void> => {
       if (!files || files.length === 0) {
         return;
       }
       for (let i = 0; i < files.length; i += 1) {
         const file = files[i];
         if (file) {
-          await uploadFile(file);
+          await (append || i > 0 ? appendUploadFile(file) : uploadFile(file));
         }
       }
     },
-    [uploadFile]
+    [appendUploadFile, uploadFile]
   );
 
   const onInputChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>): void => {
-      void handleFiles(e.target.files);
+      void handleFiles(e.target.files, appendModeRef.current);
+      appendModeRef.current = false;
       e.target.value = '';
     },
     [handleFiles]
@@ -76,6 +78,27 @@ export function UploadZone(): React.ReactElement {
         >
           <path d="M12 5v14M5 12h14" />
         </svg>
+      </button>
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => {
+          if (!disabled && fileInputRef.current) {
+            appendModeRef.current = true;
+            fileInputRef.current.click();
+          }
+        }}
+        title="Tambahkan file ke sesi analisis"
+        aria-label="Tambahkan file"
+        style={{
+          width: '32px', height: '32px', borderRadius: '6px',
+          border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-muted)',
+          color: disabled ? 'var(--text-muted)' : 'var(--text-secondary)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
+          cursor: disabled ? 'not-allowed' : 'pointer', flexShrink: 0,
+        }}
+      >
+        <span style={{ fontSize: 10, fontWeight: 700 }}>+2</span>
       </button>
     </>
   );

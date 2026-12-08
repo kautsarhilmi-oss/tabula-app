@@ -36,7 +36,7 @@ import {
   restoreTableFromBackup,
   type AutoCleanResult,
 } from '../core/duckdb/cleanTable';
-import { ingestCSV, quoteIdent } from '../core/duckdb/ingestCSV';
+import { ingestCSV, quoteIdent, sanitizeIdentifier } from '../core/duckdb/ingestCSV';
 import { ingestExcel } from '../core/duckdb/ingestExcel';
 import {
   clearRememberedFilesInMemory,
@@ -86,6 +86,7 @@ export interface SessionContextValue {
   ablationConfig: AblationConfig;
   setAblationConfig: React.Dispatch<React.SetStateAction<AblationConfig>>;
   uploadFile: (file: File) => Promise<void>;
+  appendUploadFile: (file: File) => Promise<void>;
   loadSampleDataset: () => Promise<void>;
   isCleaningTable: boolean;
   canUndoClean: boolean;
@@ -96,12 +97,14 @@ export interface SessionContextValue {
   removeTable: (tableName?: string) => Promise<void>;
   downloadTableCsv: (tableName?: string) => Promise<void>;
   downloadTableWithChartsExcel: (tableName?: string, chartCodes?: string[]) => Promise<void>;
+  downloadAllTablesExcel: () => Promise<void>;
   sendMessage: (content: string) => Promise<void>;
   runAutomatedBenchmarkSuite: () => Promise<void>;
   abortGeneration: () => void;
   exportTraceJson: () => void;
   exportBenchmarkCsv: () => void;
   exportReproducibleMarkdown: () => void;
+  exportResultsPdf: () => void;
   deleteSession: () => Promise<void>;
 }
 
@@ -256,7 +259,7 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
   }, [dbSession, tables]);
 
   const uploadFile = useCallback(
-    async (file: File): Promise<void> => {
+    async (file: File, append = false): Promise<void> => {
       if (!dbSession) {
         setUploadError('Data engine is still starting up, please wait a moment...');
         return;
@@ -267,10 +270,26 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
 
       try {
         const lowerName = file.name.toLowerCase();
+        if (!lowerName.endsWith('.csv') && !lowerName.endsWith('.xlsx') && !lowerName.endsWith('.xls')) {
+          throw new Error('Unsupported file format. Please drop a .csv or .xlsx file.');
+        }
+        if (!append) {
+          const existing = await listTables(dbSession);
+          for (const table of existing) {
+            await dbSession.conn.query(`DROP TABLE IF EXISTS ${quoteIdent(table.tableName)};`);
+          }
+        }
+        const uniquePrefix = append
+          ? `${sanitizeIdentifier(file.name)}_${Date.now()}_`
+          : '';
         if (lowerName.endsWith('.csv')) {
-          await ingestCSV(dbSession, file);
+          await ingestCSV(
+            dbSession,
+            file,
+            append ? sanitizeIdentifier(`${uniquePrefix}${file.name}`) : undefined
+          );
         } else if (lowerName.endsWith('.xlsx') || lowerName.endsWith('.xls')) {
-          await ingestExcel(dbSession, file);
+          await ingestExcel(dbSession, file, uniquePrefix);
         } else {
           throw new Error('Unsupported file format. Please drop a .csv or .xlsx file.');
         }
@@ -280,6 +299,15 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
         const sha256 = Array.from(new Uint8Array(fileDigest), (byte) =>
           byte.toString(16).padStart(2, '0')
         ).join('');
+        const combinedDigest = append && uploadMetadata?.sha256
+          ? await crypto.subtle.digest(
+              'SHA-256',
+              new TextEncoder().encode(`${uploadMetadata.sha256}:${sha256}`)
+            )
+          : null;
+        const sessionSha256 = combinedDigest
+          ? Array.from(new Uint8Array(combinedDigest), (byte) => byte.toString(16).padStart(2, '0')).join('')
+          : sha256;
 
         const allTables = await listTables(dbSession);
         for (const t of allTables) {
@@ -290,9 +318,9 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
         clearDerivedColumnAuditLog();
         setTables(allTables);
         setUploadMetadata({
-          fileName: file.name,
-          fileSize: file.size,
-          sha256,
+          fileName: append && uploadMetadata ? `${uploadMetadata.fileName}, ${file.name}` : file.name,
+          fileSize: append && uploadMetadata ? uploadMetadata.fileSize + file.size : file.size,
+          sha256: sessionSha256,
           uploadedAt: new Date().toISOString(),
           tables: allTables,
         });
@@ -303,12 +331,16 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
         setIsUploading(false);
       }
     },
-    [dbSession]
+    [dbSession, uploadMetadata]
   );
 
   const loadSampleDataset = useCallback(async (): Promise<void> => {
     const sampleFile = createSampleCsvFile();
     await uploadFile(sampleFile);
+  }, [uploadFile]);
+
+  const appendUploadFile = useCallback(async (file: File): Promise<void> => {
+    await uploadFile(file, true);
   }, [uploadFile]);
 
   const autoCleanActiveTable = useCallback(async (): Promise<AutoCleanResult | null> => {
@@ -623,6 +655,22 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
     },
     [dbSession, lastCleanResult, tableSchemas, tables]
   );
+
+  const downloadAllTablesExcel = useCallback(async (): Promise<void> => {
+    if (!dbSession || tables.length === 0) return;
+    try {
+      const XLSX = await import('xlsx');
+      const workbook = XLSX.utils.book_new();
+      for (const table of tables) {
+        const result = await dbSession.conn.query(`SELECT * FROM ${quoteIdent(table.tableName)} LIMIT 100000;`);
+        const { rows } = extractArrowRowsNormalized(result);
+        XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(rows), table.tableName.slice(0, 31));
+      }
+      XLSX.writeFile(workbook, 'tabula_semua_dataset.xlsx');
+    } catch (error) {
+      setUploadError(`Gagal mengekspor semua dataset: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }, [dbSession, tables]);
 
   const abortGeneration = useCallback((): void => {
     benchmarkAbortRef.current = true;
@@ -950,6 +998,26 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
     setHasExportedTrace(true);
   }, [ablationConfig, messages, uploadMetadata]);
 
+  const exportResultsPdf = useCallback((): void => {
+    const popup = window.open('', '_blank');
+    if (!popup) {
+      setUploadError('Izinkan pop-up untuk mencetak laporan PDF.');
+      return;
+    }
+    const report = formatReproducibleMarkdownReport({
+      messages,
+      datasetName: uploadMetadata?.fileName ?? 'dataset',
+      datasetSizeBytes: uploadMetadata?.fileSize ?? 0,
+      datasetSha256: uploadMetadata?.sha256,
+      ablationConfig,
+    });
+    const escaped = report.replace(/[&<>]/g, (character) =>
+      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[character] ?? character
+    );
+    popup.document.write(`<!doctype html><html lang="id"><meta charset="utf-8"><title>Laporan Analisis Tabula</title><style>body{font:14px/1.6 system-ui,sans-serif;max-width:900px;margin:36px auto;color:#172033;padding:0 20px}pre{white-space:pre-wrap;font:inherit}@media print{button{display:none}}</style><button onclick="window.print()">Cetak / Simpan sebagai PDF</button><h1>Laporan Analisis Tabula</h1><pre>${escaped}</pre></html>`);
+    popup.document.close();
+  }, [ablationConfig, messages, uploadMetadata]);
+
   const exportBenchmarkCsv = useCallback((): void => {
     const benchmarkRows = buildBenchmarkRows(messages);
     const csvString = formatBenchmarkRowsAsCsv(benchmarkRows);
@@ -1030,6 +1098,7 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
     tableSchemas,
     isUploading,
     uploadError,
+    appendUploadFile,
     messages,
     isStreaming,
     queuedPrompts,
@@ -1056,12 +1125,14 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
     removeTable,
     downloadTableCsv,
     downloadTableWithChartsExcel,
+    downloadAllTablesExcel,
     sendMessage,
     runAutomatedBenchmarkSuite,
     abortGeneration,
     exportTraceJson,
     exportBenchmarkCsv,
     exportReproducibleMarkdown,
+    exportResultsPdf,
     deleteSession,
   };
 

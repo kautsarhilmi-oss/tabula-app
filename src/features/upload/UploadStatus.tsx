@@ -10,6 +10,8 @@ export function UploadStatus(): React.ReactElement | null {
     removeTable,
     downloadTableCsv,
     isStreaming,
+    downloadAllTablesExcel,
+    exportResultsPdf,
   } = useSession();
 
   if (dbInitError) {
@@ -59,6 +61,20 @@ export function UploadStatus(): React.ReactElement | null {
         flexWrap: 'wrap',
       }}
     >
+      {!isUploading && tables.length > 1 && (
+        <>
+          <button type="button" onClick={() => void downloadAllTablesExcel()} disabled={isStreaming}
+            style={{ border: '1px solid var(--border-strong)', background: 'var(--bg-card)', color: 'var(--text-secondary)', borderRadius: 5, padding: '2px 7px', fontSize: 11, cursor: isStreaming ? 'not-allowed' : 'pointer' }}>
+            Ekspor semua tabel
+          </button>
+        </>
+      )}
+      {!isUploading && tables.length > 0 && (
+        <button type="button" onClick={exportResultsPdf} disabled={isStreaming}
+          style={{ border: '1px solid var(--border-strong)', background: 'var(--bg-card)', color: 'var(--text-secondary)', borderRadius: 5, padding: '2px 7px', fontSize: 11, cursor: isStreaming ? 'not-allowed' : 'pointer' }}>
+          Laporan PDF
+        </button>
+      )}
       {isUploading && (
         <span
           style={{

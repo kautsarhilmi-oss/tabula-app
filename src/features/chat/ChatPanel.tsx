@@ -33,6 +33,7 @@ export function ChatPanel(): React.ReactElement {
     tables,
     tableSchemas,
     uploadFile,
+    appendUploadFile,
     loadSampleDataset,
     isCleaningTable,
     canUndoClean,
@@ -415,11 +416,11 @@ export function ChatPanel(): React.ReactElement {
       for (let i = 0; i < files.length; i += 1) {
         const file = files[i];
         if (file) {
-          await uploadFile(file);
+          await (i === 0 ? uploadFile(file) : appendUploadFile(file));
         }
       }
     },
-    [isDbReady, uploadFile]
+    [appendUploadFile, isDbReady, uploadFile]
   );
 
   const canChat = isDbReady && tables.length > 0;
@@ -2138,7 +2139,7 @@ export function ChatPanel(): React.ReactElement {
                         for (let i = 0; i < selected.length; i += 1) {
                           const file = selected[i];
                           if (file) {
-                            await uploadFile(file);
+                            await (i === 0 ? uploadFile(file) : appendUploadFile(file));
                           }
                         }
                         e.target.value = '';

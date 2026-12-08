@@ -41,6 +41,7 @@ export function ChatInput({
 }: ChatInputProps): React.ReactElement {
   const {
     uploadFile,
+    appendUploadFile,
     isDbReady,
     tables,
     queuedPrompts,
@@ -84,11 +85,11 @@ export function ChatInput({
       for (let i = 0; i < files.length; i += 1) {
         const file = files[i];
         if (file) {
-          await uploadFile(file);
+          await (i === 0 ? uploadFile(file) : appendUploadFile(file));
         }
       }
     },
-    [isDbReady, uploadFile]
+    [appendUploadFile, isDbReady, uploadFile]
   );
 
   const handleQuickPillClick = useCallback(
