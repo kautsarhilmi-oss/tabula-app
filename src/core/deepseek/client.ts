@@ -26,6 +26,56 @@ const EXPIRED_DEFAULT_KEYS = new Set([
   'sk-dc780c5756784aeb9140a082486897d1',
 ]);
 
+export type GeminiKeyHealth = 'valid' | 'invalid' | 'unreachable';
+
+/**
+ * Lightweight, read-only check that tells the UI whether a Gemini key is
+ * actually accepted by Google. The previous badge only checked that the key
+ * was non-empty, so an expired key still looked "connected" while every
+ * analysis silently fell back to local mode.
+ */
+export async function checkGeminiKeyHealth(
+  apiKey: string
+): Promise<GeminiKeyHealth> {
+  const key = apiKey.trim();
+  if (!key) {
+    return 'invalid';
+  }
+
+  const timeoutController = new AbortController();
+  const timeoutId = setTimeout(() => timeoutController.abort(), 9000);
+  const endpoints = [
+    `/api/gemini-native/v1beta/models?key=${encodeURIComponent(key)}`,
+    `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`,
+  ];
+
+  try {
+    for (const endpoint of endpoints) {
+      try {
+        const response = await fetch(endpoint, {
+          method: 'GET',
+          signal: timeoutController.signal,
+        });
+        if (response.ok) {
+          return 'valid';
+        }
+        if (
+          response.status === 400 ||
+          response.status === 401 ||
+          response.status === 403
+        ) {
+          return 'invalid';
+        }
+      } catch {
+        // Try the next endpoint before giving up.
+      }
+    }
+    return 'unreachable';
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
 export function loadStoredApiKey(): string {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {

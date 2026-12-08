@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { DEEPSEEK_MODELS, type DeepSeekModelOptionId } from '../core/constants';
 import {
+  checkGeminiKeyHealth,
   detectProviderFromApiKey,
   getConfiguredApiKey,
+  type GeminiKeyHealth,
 } from '../core/deepseek/client';
 import { ChatPanel } from './chat/ChatPanel';
 import { DeleteSessionButton } from './session/DeleteSessionButton';
@@ -49,6 +51,72 @@ export function AppShell(): React.ReactElement {
   const hasValidKey =
     effectiveKey.length > 0 && effectiveKey !== 'sk-your-deepseek-api-key-here';
   const detectedProvider = detectProviderFromApiKey(draftKey || effectiveKey);
+  const effectiveProvider = detectProviderFromApiKey(effectiveKey);
+  const isGeminiProvider = effectiveProvider === 'gemini';
+  const [geminiHealth, setGeminiHealth] = useState<GeminiKeyHealth | 'checking'>(
+    'checking'
+  );
+
+  useEffect(() => {
+    if (!hasValidKey) {
+      setGeminiHealth('invalid');
+      return;
+    }
+    if (!isGeminiProvider) {
+      setGeminiHealth('checking');
+      return;
+    }
+    let cancelled = false;
+    setGeminiHealth('checking');
+    void checkGeminiKeyHealth(effectiveKey).then((health) => {
+      if (!cancelled) {
+        setGeminiHealth(health);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [effectiveKey, hasValidKey, isGeminiProvider]);
+
+  const connectionState:
+    | 'missing'
+    | 'checking'
+    | 'invalid'
+    | 'unreachable'
+    | 'valid' = !hasValidKey
+    ? 'missing'
+    : isGeminiProvider
+      ? geminiHealth
+      : 'valid';
+
+  const connectionLabel =
+    connectionState === 'missing'
+      ? 'Pengaturan API'
+      : connectionState === 'checking'
+        ? 'Memeriksa Koneksi...'
+        : connectionState === 'invalid'
+          ? 'Kunci API Ditolak'
+          : connectionState === 'unreachable'
+            ? 'Koneksi Tidak Stabil'
+            : 'Koneksi Aktif';
+
+  const connectionColor =
+    connectionState === 'valid'
+      ? '#16a34a'
+      : connectionState === 'invalid'
+        ? '#dc2626'
+        : '#d97706';
+
+  const connectionTitle =
+    connectionState === 'valid'
+      ? `Koneksi API terverifikasi (${effectiveProvider})`
+      : connectionState === 'invalid'
+        ? 'Kunci API ditolak server. Analisis tetap berjalan 100% lokal. Klik untuk mengganti kunci.'
+        : connectionState === 'unreachable'
+          ? 'Server API belum bisa dihubungi. Analisis tetap berjalan lokal.'
+          : connectionState === 'checking'
+            ? 'Sedang memeriksa kunci API...'
+            : 'Atur kunci koneksi layanan bahasa';
 
   const completedTurns = messages.filter(
     (m) => m.role === 'assistant' && !m.isStreaming && m.content.trim().length > 0
@@ -267,21 +335,17 @@ export function AppShell(): React.ReactElement {
               fontWeight: 500,
               cursor: 'pointer',
             }}
-            title={
-              hasValidKey
-                ? `Koneksi API Aktif (${detectedProvider})`
-                : 'Atur kunci koneksi layanan bahasa'
-            }
+            title={connectionTitle}
           >
             <span
               style={{
                 width: '7px',
                 height: '7px',
                 borderRadius: '999px',
-                backgroundColor: hasValidKey ? '#16a34a' : '#d97706',
+                backgroundColor: connectionColor,
               }}
             />
-            {hasValidKey ? 'Koneksi Aktif' : 'Pengaturan API'}
+            {connectionLabel}
           </button>
 
           <DeleteSessionButton />
@@ -344,6 +408,44 @@ export function AppShell(): React.ReactElement {
             >
               Mendukung kunci koneksi Google Gemini, Groq, DeepSeek, atau OpenRouter.
             </div>
+
+            {isGeminiProvider && (
+              <div
+                style={{
+                  marginBottom: '10px',
+                  padding: '7px 9px',
+                  borderRadius: '6px',
+                  border: `1px solid ${
+                    geminiHealth === 'valid'
+                      ? 'var(--badge-green-border)'
+                      : geminiHealth === 'invalid'
+                        ? 'var(--badge-red-border)'
+                        : 'var(--badge-amber-border)'
+                  }`,
+                  backgroundColor:
+                    geminiHealth === 'valid'
+                      ? 'var(--badge-green-bg)'
+                      : geminiHealth === 'invalid'
+                        ? 'var(--badge-red-bg)'
+                        : 'var(--badge-amber-bg)',
+                  color:
+                    geminiHealth === 'valid'
+                      ? 'var(--badge-green-text)'
+                      : geminiHealth === 'invalid'
+                        ? 'var(--badge-red-text)'
+                        : 'var(--badge-amber-text)',
+                  fontSize: '11.5px',
+                  lineHeight: 1.4,
+                }}
+              >
+                {geminiHealth === 'valid' && 'Kunci Gemini terverifikasi dan siap dipakai.'}
+                {geminiHealth === 'checking' && 'Sedang memeriksa kunci Gemini ke server...'}
+                {geminiHealth === 'invalid' &&
+                  'Kunci Gemini ditolak server (401/403). Ganti dengan kunci baru, atau tetap lanjut dengan mode lokal.'}
+                {geminiHealth === 'unreachable' &&
+                  'Server Gemini belum bisa dihubungi. Mode lokal tetap berjalan.'}
+              </div>
+            )}
 
             <input
               type="password"
