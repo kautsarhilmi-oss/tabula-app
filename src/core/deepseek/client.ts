@@ -23,7 +23,6 @@ export function detectProviderFromApiKey(apiKey: string): DetectedApiProvider {
 
 const EXPIRED_DEFAULT_KEYS = new Set([
   'sk-your-deepseek-api-key-here',
-  'sk-dc780c5756784aeb9140a082486897d1',
 ]);
 
 export type GeminiKeyHealth = 'valid' | 'invalid' | 'unreachable';
@@ -146,9 +145,9 @@ export function getConfiguredApiKey(overrideKey?: string): string {
   if (stored.length > 0 && !EXPIRED_DEFAULT_KEYS.has(stored)) {
     return stored;
   }
-  const envKey = import.meta.env.VITE_DEEPSEEK_API_KEY as string | undefined;
-  const trimmedEnv = envKey ? envKey.trim() : '';
-  return EXPIRED_DEFAULT_KEYS.has(trimmedEnv) ? '' : trimmedEnv;
+  // Provider credentials must be supplied by the user and kept in local storage.
+  // VITE_* values are embedded in public browser bundles and are never secrets.
+  return '';
 }
 
 export function getConfiguredModelId(

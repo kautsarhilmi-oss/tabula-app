@@ -49,5 +49,25 @@ export default defineConfig({
   },
   build: {
     target: 'esnext',
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('@duckdb/duckdb-wasm')) return 'vendor-duckdb';
+          if (id.includes('/node_modules/xlsx/')) return 'vendor-excel';
+          if (id.includes('/node_modules/mermaid/')) return 'vendor-charts';
+          if (id.includes('/node_modules/react/')) return 'vendor-react';
+          if (id.includes('/node_modules/@ai-sdk/') || id.includes('/node_modules/ai/')) return 'vendor-ai';
+          if (
+            id.includes('/node_modules/react-markdown/') ||
+            id.includes('/node_modules/remark-') ||
+            id.includes('/node_modules/rehype-') ||
+            id.includes('/node_modules/unified/') ||
+            id.includes('/node_modules/micromark') ||
+            id.includes('/node_modules/mdast-') ||
+            id.includes('/node_modules/hast-')
+          ) return 'vendor-markdown';
+        },
+      },
+    },
   },
 });

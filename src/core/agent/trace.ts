@@ -410,9 +410,10 @@ export function formatReproducibleMarkdownReport(params: {
   messages: ChatMessage[];
   datasetName: string;
   datasetSizeBytes: number;
+  datasetSha256?: string;
   ablationConfig?: AblationConfig;
 }): string {
-  const { messages, datasetName, datasetSizeBytes, ablationConfig } = params;
+  const { messages, datasetName, datasetSizeBytes, datasetSha256, ablationConfig } = params;
   const rows = buildBenchmarkRows(messages);
 
   const headerLines = [
@@ -420,6 +421,7 @@ export function formatReproducibleMarkdownReport(params: {
     ``,
     `- **Exported At**: ${new Date().toISOString()}`,
     `- **Dataset**: \`${datasetName}\` (${(datasetSizeBytes / 1024).toFixed(1)} KB in-memory DuckDB-WASM)`,
+    `- **Dataset SHA-256**: \`${datasetSha256 ?? 'not available'}\``,
     `- **Active Methodology Mode**: ${formatAblationConfigLabel(ablationConfig)}`,
     `- **Total Analytical Turns**: ${rows.length}`,
     ``,

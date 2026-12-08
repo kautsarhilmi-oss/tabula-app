@@ -193,6 +193,7 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
             prev ?? {
               fileName: existingTables.map((t) => t.tableName).join(', '),
               fileSize: 0,
+              sha256: '',
               uploadedAt: new Date().toISOString(),
               tables: existingTables,
             }
@@ -275,6 +276,10 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
         }
 
         rememberUploadedFileInMemory(file);
+        const fileDigest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+        const sha256 = Array.from(new Uint8Array(fileDigest), (byte) =>
+          byte.toString(16).padStart(2, '0')
+        ).join('');
 
         const allTables = await listTables(dbSession);
         for (const t of allTables) {
@@ -287,6 +292,7 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
         setUploadMetadata({
           fileName: file.name,
           fileSize: file.size,
+          sha256,
           uploadedAt: new Date().toISOString(),
           tables: allTables,
         });
@@ -964,6 +970,7 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
       messages,
       datasetName: uploadMetadata?.fileName ?? 'dataset',
       datasetSizeBytes: uploadMetadata?.fileSize ?? 0,
+      datasetSha256: uploadMetadata?.sha256,
       ablationConfig,
     });
     const blob = new Blob([mdString], { type: 'text/markdown;charset=utf-8;' });

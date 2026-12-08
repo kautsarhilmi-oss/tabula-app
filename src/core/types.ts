@@ -301,6 +301,7 @@ export interface TableSummaryInfo {
 export interface UploadMetadata {
   fileName: string;
   fileSize: number;
+  sha256: string;
   uploadedAt: string;
   tables: TableSummaryInfo[];
 }
