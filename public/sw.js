@@ -19,14 +19,14 @@ self.addEventListener('fetch', (event) => {
   const request = event.request;
   const url = new URL(request.url);
   if (request.method !== 'GET' || url.origin !== self.location.origin) return;
+  // Cache only the app shell and fingerprinted build assets. Never cache API,
+  // user uploads, or other same-origin runtime responses.
+  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/uploads/')) return;
   if (request.mode === 'navigate') {
-    event.respondWith(fetch(request).then((response) => {
-      if (response.ok) caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', response.clone()));
-      return response;
-    }).catch(() => caches.match('/index.html')));
+    event.respondWith(fetch(request).catch(() => caches.match('/index.html')));
     return;
   }
-  if (url.pathname.startsWith('/assets/')) {
+  if (url.pathname.startsWith('/assets/') && /\.[a-f0-9]{8,}\./i.test(url.pathname)) {
     event.respondWith(caches.match(request).then((cached) => cached || fetch(request).then((response) => {
       if (response.ok) caches.open(CACHE_NAME).then((cache) => cache.put(request, response.clone()));
       return response;

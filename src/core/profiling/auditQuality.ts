@@ -50,13 +50,13 @@ export async function auditTableQuality(
     | undefined;
 
   const totalRows = Number(rowStats?.total_rows ?? 0);
-  const cacheKey = `${tableName.toLowerCase()}::${totalRows}`;
+  const distinctRows = Number(rowStats?.distinct_rows ?? totalRows);
+  const cacheKey = `${tableName.toLowerCase()}::${totalRows}::${distinctRows}`;
   const cached = qualityAuditCache.get(cacheKey);
   if (cached) {
     return cached;
   }
 
-  const distinctRows = Number(rowStats?.distinct_rows ?? totalRows);
   const duplicateRowCount = Math.max(0, totalRows - distinctRows);
   const duplicateRowPercentage =
     totalRows > 0 ? Number(((duplicateRowCount / totalRows) * 100).toFixed(2)) : 0;

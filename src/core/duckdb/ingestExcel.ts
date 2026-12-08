@@ -6,8 +6,18 @@ export async function ingestExcel(
   session: DuckDBSession,
   file: File
 ): Promise<TableSummaryInfo[]> {
+  const maxUploadBytes = 50 * 1024 * 1024;
+  if (file.size > maxUploadBytes) {
+    throw new Error('Berkas Excel terlalu besar. Batas impor saat ini 50 MB.');
+  }
   const arrayBuffer = await file.arrayBuffer();
-  const workbook = XLSX.read(arrayBuffer, { type: 'array', cellDates: true });
+  const workbook = XLSX.read(arrayBuffer, {
+    type: 'array',
+    cellDates: true,
+    // Spreadsheet formulas are not needed for data analysis; import cached values only.
+    cellFormula: false,
+    bookVBA: false,
+  });
   const summaries: TableSummaryInfo[] = [];
   const usedNames = new Set<string>();
 

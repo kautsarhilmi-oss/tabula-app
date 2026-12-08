@@ -1,4 +1,5 @@
 import mermaid from 'mermaid';
+import DOMPurify from 'dompurify';
 import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import {
   downloadChartRowsAsCsv,
@@ -179,8 +180,12 @@ export function MermaidBlock({ code }: MermaidBlockProps): React.ReactElement {
       .render(safeDiagramId, code)
       .then(({ svg }) => {
         if (!cancelled) {
-          const cleanedSvg = svg.replace(/max-width:\s*[^;"]+;?/gi, '');
-          setSvgHtml(cleanedSvg);
+          const purifiedSvg = DOMPurify.sanitize(svg, {
+            USE_PROFILES: { svg: true, svgFilters: true },
+            FORBID_TAGS: ['foreignObject', 'script', 'iframe', 'object', 'embed'],
+            FORBID_ATTR: ['onload', 'onclick'],
+          }).replace(/max-width:\s*[^;"]+;?/gi, '');
+          setSvgHtml(purifiedSvg);
           setRenderError(null);
         }
       })
