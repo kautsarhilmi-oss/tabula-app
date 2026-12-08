@@ -72,11 +72,22 @@ function normalizeSuggestionText(rawPrompt: string): string {
  */
 export function dedupeSuggestionPrompts(
   prompts: readonly string[],
-  limit = 4
+  limit = 4,
+  alreadyExecutedPrompts: readonly string[] = []
 ): string[] {
   const selected: string[] = [];
   const usedTexts = new Set<string>();
   const usedIntents = new Set<CanonicalSuggestionIntent>();
+
+  for (const prevRaw of alreadyExecutedPrompts) {
+    const prev = prevRaw.trim();
+    if (!prev) continue;
+    usedTexts.add(normalizeSuggestionText(prev));
+    const prevIntent = classifyPromptIntentKey(prev);
+    if (prevIntent !== 'other') {
+      usedIntents.add(prevIntent);
+    }
+  }
 
   for (const raw of prompts) {
     const text = raw.trim();

@@ -12,7 +12,7 @@ import type {
   ToolCallTrace,
 } from '../types';
 import type { CanonicalSuggestionIntent } from './suggestionIntent';
-import { classifyPromptIntentKey } from './suggestionIntent';
+import { classifyPromptIntentKey, dedupeSuggestionPrompts } from './suggestionIntent';
 import type { TraceBuffer } from './trace';
 
 function sanitizeMermaidLabel(raw: string): string {
@@ -334,18 +334,42 @@ export function ensureFollowUpSuggestionsBlock(
   currentPrompt: string,
   previousUserPrompts: string[] = []
 ): string {
-  if (/```suggestions[\s\S]*?```/i.test(markdownText)) {
-    return markdownText;
-  }
-  const suggestions = buildContextualFollowUpSuggestions(
+  const history = [...previousUserPrompts, currentPrompt];
+  const fallbackPool = buildContextualFollowUpSuggestions(
     schemas,
     currentPrompt,
     previousUserPrompts
   );
-  if (suggestions.length === 0) {
+
+  const existingBlockRegex = /```suggestions\s*([\s\S]*?)```/i;
+  const match = markdownText.match(existingBlockRegex);
+  if (match) {
+    let llmSuggestions: string[] = [];
+    try {
+      const parsed: unknown = JSON.parse((match[1] ?? '').trim());
+      if (Array.isArray(parsed)) {
+        llmSuggestions = parsed.filter((x): x is string => typeof x === 'string');
+      }
+    } catch {
+      llmSuggestions = [];
+    }
+    const mergedClean = dedupeSuggestionPrompts(
+      [...llmSuggestions, ...fallbackPool],
+      4,
+      history
+    );
+    const stripped = markdownText.replace(/```suggestions[\s\S]*?```/gi, '').trim();
+    if (mergedClean.length === 0) {
+      return stripped;
+    }
+    return `${stripped}\n\n\`\`\`suggestions\n${JSON.stringify(mergedClean, null, 2)}\n\`\`\``;
+  }
+
+  const cleanSuggestions = dedupeSuggestionPrompts(fallbackPool, 4, history);
+  if (cleanSuggestions.length === 0) {
     return markdownText;
   }
-  return `${markdownText.trim()}\n\n\`\`\`suggestions\n${JSON.stringify(suggestions, null, 2)}\n\`\`\``;
+  return `${markdownText.trim()}\n\n\`\`\`suggestions\n${JSON.stringify(cleanSuggestions, null, 2)}\n\`\`\``;
 }
 
 export interface LocalSynthesisParams {

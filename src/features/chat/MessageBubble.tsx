@@ -37,7 +37,8 @@ export function MessageBubble({
   canInteract = true,
 }: MessageBubbleProps): React.ReactElement {
   const isUser = message.role === 'user';
-  const { tables, tableSchemas, downloadTableCsv, downloadTableWithChartsExcel } = useSession();
+  const { messages, tables, tableSchemas, downloadTableCsv, downloadTableWithChartsExcel } =
+    useSession();
   const [copied, setCopied] = useState<boolean>(false);
   const [processOpen, setProcessOpen] = useState<boolean>(false);
   const [faithfulnessOpen, setFaithfulnessOpen] = useState<boolean>(false);
@@ -55,11 +56,17 @@ export function MessageBubble({
     [cleanContent]
   );
 
+  const priorUserPrompts = useMemo<string[]>(() => {
+    const idx = messages.findIndex((m) => m.id === message.id);
+    const slice = idx >= 0 ? messages.slice(0, idx + 1) : messages;
+    return slice.filter((m) => m.role === 'user').map((m) => m.content);
+  }, [message.id, messages]);
+
   const activeSuggestions = useMemo<string[]>(() => {
     const source =
       parsedSuggestions.length > 0 ? parsedSuggestions : fallbackSuggestions;
-    return dedupeSuggestionPrompts(source, 4);
-  }, [fallbackSuggestions, parsedSuggestions]);
+    return dedupeSuggestionPrompts(source, 4, priorUserPrompts);
+  }, [fallbackSuggestions, parsedSuggestions, priorUserPrompts]);
 
   const traceList = message.traces ?? [];
   const telemetry = message.telemetry;
