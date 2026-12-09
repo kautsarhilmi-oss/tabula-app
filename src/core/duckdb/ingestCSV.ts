@@ -1,3 +1,4 @@
+import * as duckdb from '@duckdb/duckdb-wasm';
 import type { DuckDBSession, TableSummaryInfo } from '../types';
 
 export function sanitizeIdentifier(rawName: string): string {
@@ -28,13 +29,19 @@ export async function ingestCSV(
 ): Promise<TableSummaryInfo> {
   const tableName = tableNameOverride ?? sanitizeIdentifier(file.name);
   const virtualFileName = `__upload_${Date.now()}_${file.name}`;
-  const buffer = new Uint8Array(await file.arrayBuffer());
-
-  await session.db.registerFileBuffer(virtualFileName, buffer);
+  // File-backed registration avoids holding an additional full-size ArrayBuffer
+  // copy while DuckDB ingests large CSV/TSV files.
+  await session.db.registerFileHandle(
+    virtualFileName,
+    file,
+    duckdb.DuckDBDataProtocol.BROWSER_FILEREADER,
+    true
+  );
 
   try {
     const escapedVirtualFile = virtualFileName.replace(/'/g, "''");
-    const createSql = `CREATE OR REPLACE TABLE ${quoteIdent(tableName)} AS SELECT * FROM read_csv_auto('${escapedVirtualFile}', header=true);`;
+    const delimiter = /\.tsv$/i.test(file.name) ? "'\\t'" : 'auto';
+    const createSql = `CREATE OR REPLACE TABLE ${quoteIdent(tableName)} AS SELECT * FROM read_csv_auto('${escapedVirtualFile}', header=true, delim=${delimiter}, sample_size=-1);`;
     await session.conn.query(createSql);
 
     const countResult = await session.conn.query(

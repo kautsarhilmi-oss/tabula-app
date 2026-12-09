@@ -32,6 +32,7 @@ export const DEEPSEEK_MODEL_ID: DeepSeekModelOptionId = 'deepseek-v4-pro';
 export const STORAGE_KEYS = {
   API_KEY: 'data_agent_deepseek_api_key',
   MODEL_ID: 'data_agent_deepseek_model',
+  SESSION_SNAPSHOT: 'tabula_session_snapshot_v1',
 } as const;
 
 export const MAX_AGENT_STEPS = 8;

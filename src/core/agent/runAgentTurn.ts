@@ -177,10 +177,13 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<string> 
       });
 
       if (cloudNarrative) {
-        finalOutput =
-          suggestionBlocks.length > 0
-            ? `${cloudNarrative.trim()}\n\n${suggestionBlocks.join('\n\n')}`
-            : cloudNarrative.trim();
+        const candidate = cloudNarrative.trim();
+        const grounding = verifyFaithfulness(candidate, turnTraces);
+        if (grounding && grounding.scorePercent === 100 && !(grounding.semanticContradictions?.length)) {
+          finalOutput = suggestionBlocks.length > 0
+            ? `${candidate}\n\n${suggestionBlocks.join('\n\n')}`
+            : candidate;
+        }
       }
     }
 

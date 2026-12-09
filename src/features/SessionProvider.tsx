@@ -16,7 +16,7 @@ import {
   formatReproducibleMarkdownReport,
   type TraceBuffer,
 } from '../core/agent/trace';
-import type { DeepSeekModelOptionId } from '../core/constants';
+import { STORAGE_KEYS, type DeepSeekModelOptionId } from '../core/constants';
 import {
   loadStoredApiKey,
   loadStoredModelId,
@@ -66,6 +66,7 @@ import type {
   TableSummaryInfo,
   ToolCallTrace,
   UploadMetadata,
+  SessionSnapshot,
 } from '../core/types';
 
 export interface SessionContextValue {
@@ -92,7 +93,7 @@ export interface SessionContextValue {
   setSelectedModel: (model: DeepSeekModelOptionId) => void;
   ablationConfig: AblationConfig;
   setAblationConfig: React.Dispatch<React.SetStateAction<AblationConfig>>;
-  uploadFile: (file: File) => Promise<void>;
+  uploadFile: (file: File, append?: boolean) => Promise<void>;
   appendUploadFile: (file: File) => Promise<void>;
   importPublicCsv: (sourceUrl: string) => Promise<void>;
   loadSampleDataset: () => Promise<void>;
@@ -114,6 +115,9 @@ export interface SessionContextValue {
   exportReproducibleMarkdown: () => void;
   exportReproducibleDoc: () => void;
   exportResultsPdf: () => void;
+  sessionNotes: string;
+  setSessionNotes: (notes: string) => void;
+  restoreSession: () => Promise<boolean>;
   deleteSession: () => Promise<void>;
 }
 
@@ -144,6 +148,9 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
   const [benchmarkProgressLabel, setBenchmarkProgressLabel] = useState<string | null>(null);
   const [traces, setTraces] = useState<ToolCallTrace[]>([]);
   const [hasExportedTrace, setHasExportedTrace] = useState<boolean>(false);
+  const [sessionNotes, setSessionNotesState] = useState<string>(() => {
+    try { return JSON.parse(localStorage.getItem(STORAGE_KEYS.SESSION_SNAPSHOT) ?? 'null')?.notes ?? ''; } catch { return ''; }
+  });
 
   const [apiKeyOverride, setApiKeyState] = useState<string>(() => loadStoredApiKey());
   const [selectedModel, setSelectedModelState] = useState<DeepSeekModelOptionId>(() =>
@@ -164,6 +171,48 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
   const dbSessionRef = useRef<DuckDBSession | null>(null);
   const messagesRef = useRef<ChatMessage[]>([]);
   messagesRef.current = messages;
+
+  const setSessionNotes = useCallback((notes: string): void => setSessionNotesState(notes), []);
+
+  useEffect(() => {
+    try {
+      const snapshot: SessionSnapshot = { version: 1, savedAt: new Date().toISOString(), messages: messages.filter((message) => !message.isStreaming), notes: sessionNotes, uploadMetadata };
+      localStorage.setItem(STORAGE_KEYS.SESSION_SNAPSHOT, JSON.stringify(snapshot));
+    } catch {
+      // Local history is best-effort and never interrupts analysis.
+    }
+  }, [messages, sessionNotes, uploadMetadata]);
+
+  const restoreSession = useCallback(async (): Promise<boolean> => {
+    let snapshot: SessionSnapshot | null = null;
+    try { snapshot = JSON.parse(localStorage.getItem(STORAGE_KEYS.SESSION_SNAPSHOT) ?? 'null') as SessionSnapshot | null; } catch { return false; }
+    if (!snapshot || snapshot.version !== 1 || !Array.isArray(snapshot.messages)) return false;
+    const restoredMessages = snapshot.messages.filter((message) => message && (message.role === 'user' || message.role === 'assistant') && typeof message.content === 'string' && !message.isStreaming);
+    setMessages(restoredMessages);
+    messagesRef.current = restoredMessages;
+    setSessionNotesState(typeof snapshot.notes === 'string' ? snapshot.notes : '');
+    const storedFiles = await import('../core/duckdb/initDuckDB').then((mod) => mod.restoreRememberedFiles());
+    if (storedFiles.length > 0 && dbSessionRef.current) {
+      const existing = await listTables(dbSessionRef.current);
+      for (const table of existing) await dbSessionRef.current.conn.query(`DROP TABLE IF EXISTS ${quoteIdent(table.tableName)};`);
+      for (const [index, file] of storedFiles.entries()) {
+        const lower = file.name.toLowerCase();
+        const prefix = index > 0 ? `${sanitizeIdentifier(file.name)}_restored_${index}_` : '';
+        if (lower.endsWith('.csv') || lower.endsWith('.tsv')) await ingestCSV(dbSessionRef.current, file, `${sanitizeIdentifier(file.name)}${prefix ? `_restored_${index}` : ''}`);
+        else if (lower.endsWith('.xlsx') || lower.endsWith('.xls')) await ingestExcel(dbSessionRef.current, file, prefix);
+      }
+      const restoredTables = await listTables(dbSessionRef.current);
+      setTables(restoredTables);
+      setTableSchemas(await Promise.all(restoredTables.map((table) => profileTable(dbSessionRef.current!, table.tableName))));
+      const restoredFileSize = storedFiles.reduce((total, file) => total + file.size, 0);
+      const restoredDigests = await Promise.all(storedFiles.map(async (file) => {
+        const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+        return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+      }));
+      setUploadMetadata(snapshot.uploadMetadata ? { ...snapshot.uploadMetadata, tables: restoredTables } : { fileName: storedFiles.map((file) => file.name).join(', '), fileSize: restoredFileSize, sha256: restoredDigests.join(':'), uploadedAt: new Date().toISOString(), tables: restoredTables });
+    }
+    return true;
+  }, []);
 
   const removeQueuedPrompt = useCallback((index: number): void => {
     promptQueueRef.current = promptQueueRef.current.filter((_, idx) => idx !== index);
@@ -1191,6 +1240,9 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
     setTraces([]);
     setHasExportedTrace(false);
     setMessages([]);
+    messagesRef.current = [];
+    setSessionNotesState('');
+    try { localStorage.removeItem(STORAGE_KEYS.SESSION_SNAPSHOT); } catch { /* storage may be unavailable */ }
     setUploadMetadata(null);
     setTables([]);
     setTableSchemas([]);
@@ -1251,6 +1303,9 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
     exportReproducibleMarkdown,
     exportReproducibleDoc,
     exportResultsPdf,
+    sessionNotes,
+    setSessionNotes,
+    restoreSession,
     deleteSession,
   };
 

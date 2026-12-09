@@ -12,12 +12,13 @@ import {
   type LocalForecastResult,
   type QuickChartResult,
 } from '../../core/duckdb/quickChartAndForecast';
-import { runSQL } from '../../core/duckdb/runSQL';
+import { compareTablesByKey, runSQL } from '../../core/duckdb/runSQL';
 import type { RowObject } from '../../core/types';
 import { useSession } from '../SessionProvider';
 import { ChatInput } from './ChatInput';
 import { MessageBubble } from './MessageBubble';
 import { parseSuggestionBadge } from './MessageRenderer';
+import { rememberUploadedFileHandle } from '../../core/duckdb/initDuckDB';
 
 const PREVIEW_PAGE_SIZE = 50;
 
@@ -34,6 +35,7 @@ export function ChatPanel(): React.ReactElement {
     tableSchemas,
     uploadFile,
     appendUploadFile,
+    importPublicCsv,
     loadSampleDataset,
     isCleaningTable,
     canUndoClean,
@@ -43,6 +45,9 @@ export function ChatPanel(): React.ReactElement {
     joinTablesInDb,
     downloadTableCsv,
     downloadTableWithChartsExcel,
+    sessionNotes,
+    setSessionNotes,
+    restoreSession,
   } = useSession();
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -85,6 +90,15 @@ export function ChatPanel(): React.ReactElement {
   const [previewSortCol, setPreviewSortCol] = useState<string | null>(null);
   const [previewSortDir, setPreviewSortDir] = useState<'asc' | 'desc'>('asc');
   const [isPreviewLoading, setIsPreviewLoading] = useState<boolean>(false);
+  const [compareTables, setCompareTables] = useState<[string, string]>(['', '']);
+  const [compareKey, setCompareKey] = useState<string>('');
+  const [compareRows, setCompareRows] = useState<RowObject[]>([]);
+  const [compareError, setCompareError] = useState<string | null>(null);
+  const [catalogQuery, setCatalogQuery] = useState('');
+  const [catalogRows, setCatalogRows] = useState<Array<{ name: string; category: string; url: string; description: string }>>([]);
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [showWorkspaceTools, setShowWorkspaceTools] = useState(false);
+  const [restoreNotice, setRestoreNotice] = useState('');
 
   const schemaSuggestions = useMemo<string[]>(
     () => buildSchemaBasedSuggestions(tableSchemas),
@@ -93,10 +107,63 @@ export function ChatPanel(): React.ReactElement {
 
   const primarySchema = tableSchemas[0];
 
+  useEffect(() => {
+    if (!tables.length) return;
+    setCompareTables((previous) => [previous[0] && tables.some((table) => table.tableName === previous[0]) ? previous[0] : tables[0]!.tableName,
+      previous[1] && tables.some((table) => table.tableName === previous[1]) ? previous[1] : tables[1]?.tableName ?? tables[0]!.tableName]);
+  }, [tables]);
+
+  const runTableComparison = useCallback(async (): Promise<void> => {
+    if (!dbSession || !compareTables[0] || !compareTables[1] || !compareKey) return;
+    setCompareError(null);
+    try {
+      const result = await compareTablesByKey({ session: dbSession, leftTable: compareTables[0], rightTable: compareTables[1], keyColumn: compareKey });
+      setCompareRows(result.rows);
+    } catch (error) { setCompareRows([]); setCompareError(error instanceof Error ? error.message : String(error)); }
+  }, [dbSession, compareTables, compareKey]);
+
+  const restoreLocalWorkspace = useCallback(async (): Promise<void> => {
+    const restored = await restoreSession();
+    setRestoreNotice(restored ? 'Riwayat dan catatan dipulihkan. Berkas dari File System juga dimuat jika izin browser masih aktif.' : 'Belum ada riwayat sesi tersimpan pada perangkat ini.');
+  }, [restoreSession]);
+
+  const pickRecoverableFile = useCallback(async (): Promise<void> => {
+    const picker = (window as Window & { showOpenFilePicker?: (options?: unknown) => Promise<FileSystemFileHandle[]> }).showOpenFilePicker;
+    if (!picker) { setRestoreNotice('Pemulihan berkas setelah tab ditutup memerlukan Chrome atau Edge yang mendukung File System Access.'); return; }
+    try {
+      const [handle] = await picker({ multiple: false });
+      if (!handle) return;
+      const file = await handle.getFile();
+      rememberUploadedFileHandle(handle);
+      await uploadFile(file, tables.length > 0);
+      setRestoreNotice(`Berkas ${file.name} dimuat dan disiapkan untuk pemulihan sesi selama izinnya tetap aktif.`);
+    } catch (error) { setRestoreNotice(error instanceof Error ? error.message : String(error)); }
+  }, [uploadFile, tables.length]);
+
   const joinCandidates = useMemo(
     () => findJoinCandidates(tableSchemas),
     [tableSchemas]
   );
+
+  const publicCatalog = useMemo(() => [
+    { name: 'Our World in Data: CO₂', category: 'Global · Lingkungan', url: 'https://ourworldindata.org/grapher/co2.csv?tab=table&time=latest', description: 'Data emisi CO₂ global per negara dengan unduhan CSV.' },
+    { name: 'Our World in Data: populasi', category: 'Global · Sosial', url: 'https://ourworldindata.org/grapher/population.csv?tab=table&time=latest', description: 'Data populasi per negara dan tahun dengan unduhan CSV.' },
+    { name: 'Our World in Data: energi', category: 'Global · Energi', url: 'https://raw.githubusercontent.com/owid/energy-data/master/owid-energy-codebook.csv', description: 'Kamus kolom dataset energi global, berkas CSV langsung.' },
+  ].filter((item) => `${item.name} ${item.category} ${item.description}`.toLowerCase().includes(catalogQuery.toLowerCase())), [catalogQuery]);
+
+  const loadPublicCatalog = useCallback(async (): Promise<void> => {
+    setCatalogLoading(true);
+    try {
+      const found: typeof catalogRows = [];
+      for (const item of publicCatalog.slice(0, 3)) {
+        const response = await fetch(item.url, { method: 'HEAD', mode: 'cors' });
+        found.push({ ...item, description: `${item.description} · ${response.ok ? 'tautan aktif' : `HTTP ${response.status}`}` });
+      }
+      setCatalogRows(found);
+    } catch {
+      setCatalogRows(publicCatalog.map((item) => ({ ...item, description: `${item.description} · pratinjau koneksi tidak tersedia` })));
+    } finally { setCatalogLoading(false); }
+  }, [publicCatalog]);
 
   useEffect(() => {
     if (!showAdvancedAnalytics || !dbSession || !primarySchema) {
@@ -481,6 +548,42 @@ export function ChatPanel(): React.ReactElement {
         }}
       >
         <div style={{ maxWidth: '840px', margin: '0 auto' }}>
+          {tables.length > 0 && (
+            <section style={{ marginBottom: 16, padding: '12px 14px', borderRadius: 9, border: '1px solid var(--border-light)', background: 'var(--bg-card)' }}>
+              <button type="button" onClick={() => { const next = !showWorkspaceTools; setShowWorkspaceTools(next); if (next && catalogRows.length === 0) void loadPublicCatalog(); }} style={{ border: 0, background: 'transparent', color: 'var(--text-primary)', fontWeight: 700, cursor: 'pointer' }}>
+                Alat perbandingan, katalog sumber, dan catatan {showWorkspaceTools ? '▲' : '▼'}
+              </button>
+              {showWorkspaceTools && <div style={{ display: 'grid', gap: 12, marginTop: 12 }}>
+                <div>
+                  <strong style={{ fontSize: 12 }}>Bandingkan dua tabel berdasarkan kolom kunci</strong>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 7 }}>
+                    {[0, 1].map((slot) => <select key={slot} aria-label={`Tabel pembanding ${slot + 1}`} value={compareTables[slot] ?? ''} onChange={(event) => setCompareTables((previous) => slot === 0 ? [event.target.value, previous[1]] : [previous[0], event.target.value])} style={{ padding: 6, maxWidth: 190 }}>
+                      {tables.map((table) => <option key={table.tableName} value={table.tableName}>{table.tableName}</option>)}
+                    </select>)}
+                    <input aria-label="Nama kolom kunci pembanding" value={compareKey} onChange={(event) => setCompareKey(event.target.value)} placeholder="Nama kolom kunci" style={{ padding: 6 }} />
+                    <button type="button" disabled={!compareKey || !dbSession} onClick={() => void runTableComparison()} style={{ padding: '6px 10px', color: '#fff', background: '#2563eb', border: 0, borderRadius: 5, cursor: 'pointer' }}>Bandingkan</button>
+                  </div>
+                  {compareError && <div role="alert" style={{ color: 'var(--badge-red-text)', fontSize: 12, marginTop: 6 }}>{compareError}</div>}
+                  {compareRows.length > 0 && <div style={{ overflowX: 'auto', marginTop: 8, fontSize: 11 }}><div>{Object.entries(compareRows.reduce<Record<string, number>>((counts, row) => { const status = String(row._comparison_status ?? 'unknown'); counts[status] = (counts[status] ?? 0) + 1; return counts; }, {})).map(([status, count]) => <span key={status} style={{ marginRight: 10 }}>{status}: {count}</span>)}</div><table><thead><tr>{Object.keys(compareRows[0]!).map((key) => <th key={key} style={{ padding: 5, textAlign: 'left' }}>{key}</th>)}</tr></thead><tbody>{compareRows.map((row, index) => <tr key={index}>{Object.values(row).map((value, cell) => <td key={cell} style={{ padding: 5 }}>{String(value ?? '')}</td>)}</tr>)}</tbody></table><small>Perbandingan dibatasi 200 baris pertama; pastikan kolom kunci unik untuk perbandingan satu-banding-satu.</small></div>}
+                </div>
+                <div>
+                  <strong style={{ fontSize: 12 }}>Katalog dataset publik pilihan</strong>
+                  <input aria-label="Cari katalog dataset" value={catalogQuery} onChange={(event) => setCatalogQuery(event.target.value)} placeholder="Cari ekonomi, sosial, lingkungan..." style={{ margin: '7px 8px', padding: 6 }} />
+                  <button type="button" onClick={() => void loadPublicCatalog()} disabled={catalogLoading} style={{ padding: 6 }}>{catalogLoading ? 'Memeriksa sumber…' : 'Periksa tautan'}</button>
+                  <div style={{ display: 'grid', gap: 5, marginTop: 4 }}>{publicCatalog.map((item) => <div key={item.url} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6, fontSize: 11, padding: 6, background: 'var(--bg-muted)', borderRadius: 5 }}><span><strong>{item.name}</strong> · {item.category}<br />{catalogRows.find((row) => row.url === item.url)?.description ?? item.description}</span><button type="button" onClick={() => void importPublicCsv(item.url)} style={{ padding: '5px 8px' }}>Impor</button></div>)}</div>
+                  <small>Tautan resmi langsung; tautan aktif tetap bergantung pada izin CORS dan format yang disajikan sumber.</small>
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: 12, fontWeight: 700 }} htmlFor="tabula-session-notes">Catatan sesi lokal</label>
+                  <textarea id="tabula-session-notes" value={sessionNotes} onChange={(event) => setSessionNotes(event.target.value)} rows={3} placeholder="Catat keputusan, asumsi, atau langkah analisis berikutnya…" style={{ boxSizing: 'border-box', width: '100%', marginTop: 5, padding: 8 }} />
+                  <button type="button" onClick={() => void restoreLocalWorkspace()} style={{ padding: '5px 8px', marginTop: 5 }}>Pulihkan riwayat dan berkas tersimpan</button>
+                  <button type="button" onClick={() => void pickRecoverableFile()} style={{ padding: '5px 8px', marginTop: 5, marginLeft: 6 }}>Pilih berkas untuk pemulihan</button>
+                  {restoreNotice && <small style={{ marginLeft: 8 }}>{restoreNotice}</small>}
+                  <small style={{ display: 'block', marginTop: 4 }}>Riwayat dan catatan tersimpan di browser. Berkas baru dapat dipulihkan jika dipilih lewat tombol File System dan browser masih memberi izin.</small>
+                </div>
+              </div>}
+            </section>
+          )}
           {/* Clean Enterprise Dataset Overview Card */}
           {intelligenceBrief && (
             <div
@@ -2135,10 +2238,18 @@ export function ChatPanel(): React.ReactElement {
                     onChange={(e) => {
                       const selected = e.target.files;
                       if (!selected || selected.length === 0) return;
+                      const pickerFiles = Array.from(selected);
+                      const picker = (window as Window & { showOpenFilePicker?: (options?: unknown) => Promise<FileSystemFileHandle[]> }).showOpenFilePicker;
                       void (async () => {
-                        for (let i = 0; i < selected.length; i += 1) {
-                          const file = selected[i];
+                        for (let i = 0; i < pickerFiles.length; i += 1) {
+                          const file = pickerFiles[i];
                           if (file) {
+                            if (i === 0 && picker) {
+                              try {
+                                const [handle] = await picker({ multiple: false, types: [{ description: 'Dataset', accept: { 'text/csv': ['.csv', '.tsv'], 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'], 'application/vnd.ms-excel': ['.xls'] } }] });
+                                if (handle) rememberUploadedFileHandle(handle);
+                              } catch { /* Native picker below remains the fallback. */ }
+                            }
                             await (i === 0 ? uploadFile(file) : appendUploadFile(file));
                           }
                         }

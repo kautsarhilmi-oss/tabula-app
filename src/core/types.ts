@@ -307,6 +307,14 @@ export interface UploadMetadata {
   sources?: Array<{ name: string; url: string; fetchedAt: string; sha256: string }>;
 }
 
+export interface SessionSnapshot {
+  version: 1;
+  savedAt: string;
+  messages: ChatMessage[];
+  notes: string;
+  uploadMetadata: UploadMetadata | null;
+}
+
 export interface MermaidBlockMatch {
   index: number;
   code: string;

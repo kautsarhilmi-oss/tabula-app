@@ -147,3 +147,37 @@ export async function runSQL(
     truncated: totalRowCount > maxRows,
   };
 }
+
+export async function compareTablesByKey(params: {
+  session: DuckDBSession;
+  leftTable: string;
+  rightTable: string;
+  keyColumn: string;
+}): Promise<SqlQueryResult> {
+  const { session, leftTable, rightTable, keyColumn } = params;
+  const available = await Promise.all([leftTable, rightTable].map(async (table) => {
+    const result = await session.conn.query(`DESCRIBE SELECT * FROM ${quoteTable(table)};`);
+    return (result.toArray() as Array<{ column_name?: string }>).map((column) => column.column_name ?? '');
+  }));
+  if (!available[0]?.includes(keyColumn) || !available[1]?.includes(keyColumn)) throw new Error(`Kolom kunci "${keyColumn}" harus tersedia di kedua tabel.`);
+  const quote = (value: string): string => `"${value.replace(/"/g, '""')}"`;
+  const lTable = quote(leftTable); const rTable = quote(rightTable); const key = quote(keyColumn);
+  for (const table of [leftTable, rightTable]) {
+    const keyStats = await session.conn.query(`SELECT COUNT(*) FILTER (WHERE ${key} IS NULL) AS nulls, COUNT(*) - COUNT(DISTINCT ${key}) FILTER (WHERE ${key} IS NOT NULL) AS duplicates FROM ${quote(table)};`);
+    const [stats] = keyStats.toArray() as Array<{ nulls?: number | bigint; duplicates?: number | bigint }>;
+    if (Number(stats?.nulls ?? 0) > 0 || Number(stats?.duplicates ?? 0) > 0) {
+      throw new Error(`Kolom kunci "${keyColumn}" pada tabel "${table}" harus unik dan tidak kosong agar perbandingan tidak menggandakan baris.`);
+    }
+  }
+  const leftCols = available[0] ?? []; const rightCols = available[1] ?? [];
+  const common = leftCols.filter((name) => name !== keyColumn && rightCols.includes(name));
+  const fields = common.flatMap((name) => [
+    `l.${quote(name)} AS ${quote(`left_${name}`)}`,
+    `r.${quote(name)} AS ${quote(`right_${name}`)}`,
+    `CASE WHEN l.${quote(name)} IS NOT DISTINCT FROM r.${quote(name)} THEN FALSE ELSE TRUE END AS ${quote(`changed_${name}`)}`,
+  ]);
+  const sql = `SELECT COALESCE(l.${key}, r.${key}) AS ${quote(keyColumn)}, CASE WHEN l.${key} IS NULL THEN 'only_right' WHEN r.${key} IS NULL THEN 'only_left' WHEN ${common.length ? common.map((name) => `l.${quote(name)} IS DISTINCT FROM r.${quote(name)}`).join(' OR ') : 'FALSE'} THEN 'changed' ELSE 'same' END AS _comparison_status${fields.length ? `, ${fields.join(', ')}` : ''} FROM ${lTable} l FULL OUTER JOIN ${rTable} r ON l.${key} = r.${key} LIMIT 200;`;
+  return runSQL(session, sql, 200);
+}
+
+function quoteTable(table: string): string { return `"${table.replace(/"/g, '""')}"`; }

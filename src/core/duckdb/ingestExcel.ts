@@ -6,9 +6,9 @@ export async function ingestExcel(
   file: File,
   tablePrefix = ''
 ): Promise<TableSummaryInfo[]> {
-  const maxUploadBytes = 50 * 1024 * 1024;
+  const maxUploadBytes = 512 * 1024 * 1024;
   if (file.size > maxUploadBytes) {
-    throw new Error('Berkas Excel terlalu besar. Batas impor saat ini 50 MB.');
+    throw new Error('Berkas Excel terlalu besar. Batas impor saat ini 512 MB; penggunaan memori browser tetap bergantung pada perangkat.');
   }
   const { createBlobReader, SheetReader, sheetToJson } = await import('@xlsxflow/core');
   const reader = new SheetReader();

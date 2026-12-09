@@ -1,0 +1,43 @@
+{
+  "benchmarkDate": "2026-12-09T02:10:16.797Z",
+  "environment": {
+    "node": "v26.13.0",
+    "platform": "win32",
+    "arch": "x64"
+  },
+  "cases": [
+    {
+      "file": "DATASET_UJI_LENGKAP_TESIS.csv",
+      "bytes": 173497,
+      "rows": 1250,
+      "importMs": 508,
+      "countMs": 13,
+      "aggregationMs": 5,
+      "checkedRows": 1250,
+      "meanSatisfaction": 6.460104000000002,
+      "meanResponseDelayMinutes": 74.3378624689312,
+      "memoryRssAfterMB": 278
+    },
+    {
+      "file": "DATASET_UJI_LENGKAP_TESIS.xlsx",
+      "bytes": 668848,
+      "rows": 1250,
+      "importMs": 323,
+      "countMs": 4,
+      "aggregationMs": 5,
+      "checkedRows": 1250,
+      "meanSatisfaction": 6.460104000000002,
+      "meanResponseDelayMinutes": 74.3378624689312,
+      "memoryRssAfterMB": 337
+    },
+    {
+      "file": "benchmark synthetic copy (temporary local file)",
+      "bytes": 34770310,
+      "rows": 250000,
+      "importMs": 2478,
+      "aggregationMs": 5,
+      "meanSatisfaction": 6.460104000001004,
+      "estimatedBytesPerRow": 139
+    }
+  ]
+}
