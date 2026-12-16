@@ -25,6 +25,100 @@ export interface LocalForecastResult {
   trendLabel: 'Naik' | 'Turun' | 'Stabil';
 }
 
+export interface LocalPivotTableResult {
+  rowHeader: string;
+  colHeaders: string[];
+  rows: Array<{
+    rowLabel: string;
+    cells: Record<string, number>;
+    rowTotal: number;
+  }>;
+}
+
+export async function runLocalPivotTable(
+  session: DuckDBSession,
+  tableName: string,
+  rowCol: string,
+  colCol: string,
+  metricCol: string,
+  agg: 'SUM' | 'AVG' | 'COUNT'
+): Promise<LocalPivotTableResult> {
+  const qTable = quoteIdent(tableName);
+  const qRow = quoteIdent(rowCol);
+  const qCol = quoteIdent(colCol);
+  const qMetric = quoteIdent(metricCol);
+
+  const aggExpr =
+    agg === 'COUNT'
+      ? 'COUNT(*)::DOUBLE'
+      : agg === 'SUM'
+        ? `COALESCE(SUM(${qMetric}), 0)::DOUBLE`
+        : `COALESCE(AVG(${qMetric}), 0)::DOUBLE`;
+
+  const sql = `
+    SELECT
+      COALESCE(NULLIF(TRIM(CAST(${qRow} AS VARCHAR)), ''), '(kosong)') AS r_lbl,
+      COALESCE(NULLIF(TRIM(CAST(${qCol} AS VARCHAR)), ''), '(kosong)') AS c_lbl,
+      ROUND(${aggExpr}, 2)::DOUBLE AS val
+    FROM ${qTable}
+    GROUP BY 1, 2
+    ORDER BY 3 DESC
+    LIMIT 180;
+  `;
+
+  const res = await session.conn.query(sql);
+  const raw = res.toArray() as Array<{ r_lbl?: unknown; c_lbl?: unknown; val?: unknown }>;
+
+  const colTotals = new Map<string, number>();
+  const rowTotals = new Map<string, number>();
+  const matrix = new Map<string, Map<string, number>>();
+
+  for (const item of raw) {
+    const rKey = String(item.r_lbl ?? '(kosong)');
+    const cKey = String(item.c_lbl ?? '(kosong)');
+    const v = Number(item.val ?? 0);
+    colTotals.set(cKey, (colTotals.get(cKey) ?? 0) + Math.abs(v));
+    rowTotals.set(rKey, (rowTotals.get(rKey) ?? 0) + v);
+    let inner = matrix.get(rKey);
+    if (!inner) {
+      inner = new Map<string, number>();
+      matrix.set(rKey, inner);
+    }
+    inner.set(cKey, v);
+  }
+
+  const colHeaders = [...colTotals.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6)
+    .map(([c]) => c);
+
+  const topRows = [...rowTotals.entries()]
+    .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
+    .slice(0, 12);
+
+  const rows = topRows.map(([rowLabel]) => {
+    const inner = matrix.get(rowLabel);
+    const cells: Record<string, number> = {};
+    let sumAcross = 0;
+    for (const c of colHeaders) {
+      const val = Number((inner?.get(c) ?? 0).toFixed(2));
+      cells[c] = val;
+      sumAcross += val;
+    }
+    return {
+      rowLabel,
+      cells,
+      rowTotal: Number(sumAcross.toFixed(2)),
+    };
+  });
+
+  return {
+    rowHeader: rowCol,
+    colHeaders,
+    rows,
+  };
+}
+
 export async function runQuickGroupChart(
   session: DuckDBSession,
   tableName: string,

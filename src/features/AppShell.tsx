@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { DEEPSEEK_MODELS, type DeepSeekModelOptionId } from '../core/constants';
 import {
   checkGeminiKeyHealth,
+  checkServerProxyStatus,
   detectProviderFromApiKey,
   getConfiguredApiKey,
   type GeminiKeyHealth,
@@ -56,6 +57,31 @@ export function AppShell(): React.ReactElement {
   const [geminiHealth, setGeminiHealth] = useState<GeminiKeyHealth | 'checking'>(
     'checking'
   );
+  const [serverProxyConfigured, setServerProxyConfigured] = useState<boolean>(false);
+  const [swUpdateReg, setSwUpdateReg] = useState<ServiceWorkerRegistration | null>(null);
+
+  useEffect(() => {
+    const onSwUpdate = (e: Event): void => {
+      const custom = e as CustomEvent<ServiceWorkerRegistration>;
+      if (custom.detail) {
+        setSwUpdateReg(custom.detail);
+      }
+    };
+    window.addEventListener('tabula-sw-update', onSwUpdate);
+    return () => window.removeEventListener('tabula-sw-update', onSwUpdate);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void checkServerProxyStatus().then((st) => {
+      if (!cancelled) {
+        setServerProxyConfigured(st.configured);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (!hasValidKey) {
@@ -84,7 +110,9 @@ export function AppShell(): React.ReactElement {
     | 'invalid'
     | 'unreachable'
     | 'valid' = !hasValidKey
-    ? 'missing'
+    ? serverProxyConfigured
+      ? 'valid'
+      : 'missing'
     : isGeminiProvider
       ? geminiHealth
       : 'valid';
@@ -202,7 +230,29 @@ export function AppShell(): React.ReactElement {
         </div>
 
         {/* Right: Theme Switcher, Audit, Mode, API, Reset */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          {swUpdateReg && (
+            <button
+              type="button"
+              onClick={() => {
+                swUpdateReg.waiting?.postMessage('SKIP_WAITING');
+                setTimeout(() => window.location.reload(), 200);
+              }}
+              style={{
+                padding: '5px 10px',
+                borderRadius: '6px',
+                border: '1px solid #2563eb',
+                backgroundColor: 'var(--badge-blue-bg)',
+                color: 'var(--badge-blue-text)',
+                fontSize: '11.5px',
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+              title="Versi baru Tabula tersedia. Klik untuk memuat ulang."
+            >
+              Versi Baru Tersedia · Muat Ulang
+            </button>
+          )}
           {/* Light / Dark Theme Toggle Button */}
           <button
             type="button"

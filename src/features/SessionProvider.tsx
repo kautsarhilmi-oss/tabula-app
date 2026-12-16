@@ -38,6 +38,7 @@ import {
 } from '../core/duckdb/cleanTable';
 import { ingestCSV, quoteIdent, sanitizeIdentifier } from '../core/duckdb/ingestCSV';
 import { ingestExcel } from '../core/duckdb/ingestExcel';
+import { ingestStructuredFile } from '../core/duckdb/ingestStructured';
 import {
   clearRememberedFilesInMemory,
   initDuckDB,
@@ -77,6 +78,7 @@ export interface SessionContextValue {
   tables: TableSummaryInfo[];
   tableSchemas: TableSchema[];
   isUploading: boolean;
+  uploadProgressLabel: string | null;
   uploadError: string | null;
   messages: ChatMessage[];
   isStreaming: boolean;
@@ -136,6 +138,7 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
   const [tables, setTables] = useState<TableSummaryInfo[]>([]);
   const [tableSchemas, setTableSchemas] = useState<TableSchema[]>([]);
   const [isUploading, setIsUploading] = useState<boolean>(false);
+  const [uploadProgressLabel, setUploadProgressLabel] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [isCleaningTable, setIsCleaningTable] = useState<boolean>(false);
   const [canUndoClean, setCanUndoClean] = useState<boolean>(false);
@@ -324,12 +327,22 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
       }
 
       setIsUploading(true);
+      setUploadProgressLabel(`Memuat ${file.name}...`);
       setUploadError(null);
 
       try {
         const lowerName = file.name.toLowerCase();
-        if (!lowerName.endsWith('.csv') && !lowerName.endsWith('.tsv') && !lowerName.endsWith('.xlsx') && !lowerName.endsWith('.xls')) {
-          throw new Error('Format tidak didukung. Pilih CSV, TSV, XLSX, atau XLS.');
+        const isCsvOrTsv = lowerName.endsWith('.csv') || lowerName.endsWith('.tsv');
+        const isExcel = lowerName.endsWith('.xlsx') || lowerName.endsWith('.xls');
+        const isStructured =
+          lowerName.endsWith('.parquet') ||
+          lowerName.endsWith('.json') ||
+          lowerName.endsWith('.jsonl') ||
+          lowerName.endsWith('.ndjson');
+        if (!isCsvOrTsv && !isExcel && !isStructured) {
+          throw new Error(
+            'Format tidak didukung. Pilih berkas CSV, TSV, Excel (.xlsx/.xls), Parquet (.parquet), atau JSON (.json/.ndjson).'
+          );
         }
         if (!append) {
           const existing = await listTables(dbSession);
@@ -340,16 +353,22 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
         const uniquePrefix = append
           ? `${sanitizeIdentifier(file.name)}_${Date.now()}_`
           : '';
-        if (lowerName.endsWith('.csv') || lowerName.endsWith('.tsv')) {
+        if (isCsvOrTsv) {
           await ingestCSV(
             dbSession,
             file,
             append ? sanitizeIdentifier(`${uniquePrefix}${file.name}`) : undefined
           );
-        } else if (lowerName.endsWith('.xlsx') || lowerName.endsWith('.xls')) {
-          await ingestExcel(dbSession, file, uniquePrefix);
+        } else if (isExcel) {
+          await ingestExcel(dbSession, file, uniquePrefix, (label) => {
+            setUploadProgressLabel(label);
+          });
         } else {
-          throw new Error('Unsupported file format. Please drop a .csv or .xlsx file.');
+          await ingestStructuredFile(
+            dbSession,
+            file,
+            append ? sanitizeIdentifier(`${uniquePrefix}${file.name}`) : undefined
+          );
         }
 
         rememberUploadedFileInMemory(file);
@@ -388,6 +407,7 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
         setUploadError(message);
       } finally {
         setIsUploading(false);
+        setUploadProgressLabel(null);
       }
     },
     [dbSession, uploadMetadata]
@@ -1265,6 +1285,7 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
     tables,
     tableSchemas,
     isUploading,
+    uploadProgressLabel,
     uploadError,
     appendUploadFile,
     importPublicCsv,

@@ -43,10 +43,14 @@ export async function checkGeminiKeyHealth(
 
   const timeoutController = new AbortController();
   const timeoutId = setTimeout(() => timeoutController.abort(), 9000);
-  const endpoints = [
-    `/api/gemini-native/v1beta/models?key=${encodeURIComponent(key)}`,
-    `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`,
-  ];
+  const endpoints = import.meta.env.DEV
+    ? [
+        `/api/gemini-native/v1beta/models?key=${encodeURIComponent(key)}`,
+        `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`,
+      ]
+    : [
+        `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`,
+      ];
 
   try {
     for (const endpoint of endpoints) {
@@ -429,19 +433,30 @@ export async function generateGeminiNativeResponse(params: {
       const directQueryEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(trimmedKey)}`;
 
       let response: Response;
-      try {
-        response = await fetch(proxyQueryEndpoint, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: payloadString,
-          signal: perModelController.signal,
-        });
-        if (!response.ok) {
-          throw new Error(`Proxy status ${response.status}`);
+      if (import.meta.env.DEV) {
+        try {
+          response = await fetch(proxyQueryEndpoint, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: payloadString,
+            signal: perModelController.signal,
+          });
+          if (!response.ok) {
+            throw new Error(`Proxy status ${response.status}`);
+          }
+        } catch {
+          response = await fetch(directQueryEndpoint, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: payloadString,
+            signal: perModelController.signal,
+          });
         }
-      } catch {
+      } else {
         response = await fetch(directQueryEndpoint, {
           method: 'POST',
           headers: {
@@ -522,19 +537,30 @@ ${dataContextSummary.slice(0, 3500)}`,
     });
 
     let response: Response;
-    try {
-      response = await fetch('/api/pollinations/openai', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: payload,
-        signal: timeoutController.signal,
-      });
-      if (!response.ok) {
-        throw new Error(`Proxy status ${response.status}`);
+    if (import.meta.env.DEV) {
+      try {
+        response = await fetch('/api/pollinations/openai', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: payload,
+          signal: timeoutController.signal,
+        });
+        if (!response.ok) {
+          throw new Error(`Proxy status ${response.status}`);
+        }
+      } catch {
+        response = await fetch('https://text.pollinations.ai/openai', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: payload,
+          signal: timeoutController.signal,
+        });
       }
-    } catch {
+    } else {
       response = await fetch('https://text.pollinations.ai/openai', {
         method: 'POST',
         headers: {
@@ -562,5 +588,88 @@ ${dataContextSummary.slice(0, 3500)}`,
   } finally {
     clearTimeout(timeoutId);
     abortSignal?.removeEventListener('abort', onCallerAbort);
+  }
+}
+
+export interface ServerProxyStatus {
+  configured: boolean;
+  provider: string | null;
+}
+
+let cachedServerStatus: ServerProxyStatus | null = null;
+
+export async function checkServerProxyStatus(): Promise<ServerProxyStatus> {
+  if (cachedServerStatus) {
+    return cachedServerStatus;
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3500);
+  try {
+    const resp = await fetch('/api/chat', {
+      method: 'GET',
+      signal: controller.signal,
+    });
+    if (!resp.ok) {
+      cachedServerStatus = { configured: false, provider: null };
+      return cachedServerStatus;
+    }
+    const json = (await resp.json()) as { configured?: boolean; provider?: string | null };
+    cachedServerStatus = {
+      configured: Boolean(json?.configured),
+      provider: typeof json?.provider === 'string' ? json.provider : null,
+    };
+    return cachedServerStatus;
+  } catch {
+    cachedServerStatus = { configured: false, provider: null };
+    return cachedServerStatus;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function generateServerProxyResponse(params: {
+  systemPrompt: string;
+  messages: GeminiConversationMessage[];
+  abortSignal?: AbortSignal;
+}): Promise<{ text: string; provider: string; modelUsed: string } | null> {
+  const status = await checkServerProxyStatus();
+  if (!status.configured) {
+    return null;
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 14000);
+  const onAbort = (): void => controller.abort();
+  params.abortSignal?.addEventListener('abort', onAbort, { once: true });
+  try {
+    const resp = await fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemPrompt: params.systemPrompt,
+        messages: params.messages.map((m) => ({
+          role: m.role,
+          content: m.content.replace(/```suggestions[\s\S]*?```/gi, '').trim(),
+        })),
+      }),
+      signal: controller.signal,
+    });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as {
+      text?: string;
+      provider?: string;
+      modelUsed?: string;
+    };
+    const text = (data.text ?? '').trim();
+    if (!text) return null;
+    return {
+      text,
+      provider: data.provider ?? 'server',
+      modelUsed: data.modelUsed ?? 'server-proxy',
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+    params.abortSignal?.removeEventListener('abort', onAbort);
   }
 }

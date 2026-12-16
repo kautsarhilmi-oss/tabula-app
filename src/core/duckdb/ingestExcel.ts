@@ -1,10 +1,19 @@
 import type { DuckDBSession, ScalarValue, TableSummaryInfo } from '../types';
 import { quoteIdent, sanitizeIdentifier } from './ingestCSV';
 
+const EXCEL_BATCH_CHUNK_ROWS = 12_000;
+
+function yieldToBrowserMainThread(): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
+}
+
 export async function ingestExcel(
   session: DuckDBSession,
   file: File,
-  tablePrefix = ''
+  tablePrefix = '',
+  onProgress?: (label: string) => void
 ): Promise<TableSummaryInfo[]> {
   const maxUploadBytes = 512 * 1024 * 1024;
   if (file.size > maxUploadBytes) {
@@ -64,33 +73,50 @@ export async function ingestExcel(
       continue;
     }
 
-    const virtualJsonFile = `__sheet_${Date.now()}_${baseTableName}.json`;
-    const jsonPayload = JSON.stringify(normalizedRows);
+    const totalRows = normalizedRows.length;
+    for (let offset = 0; offset < totalRows; offset += EXCEL_BATCH_CHUNK_ROWS) {
+      const end = Math.min(totalRows, offset + EXCEL_BATCH_CHUNK_ROWS);
+      const chunk = normalizedRows.slice(offset, end);
+      const pct = Math.min(100, Math.round((end / totalRows) * 100));
+      onProgress?.(`Memuat ${sheetName} (${pct}%)...`);
 
-    await session.db.registerFileText(virtualJsonFile, jsonPayload);
-    try {
-      const escapedFile = virtualJsonFile.replace(/'/g, "''");
-      await session.conn.query(
-        `CREATE OR REPLACE TABLE ${quoteIdent(baseTableName)} AS SELECT * FROM read_json_auto('${escapedFile}');`
-      );
-
-      const countRes = await session.conn.query(
-        `SELECT COUNT(*)::INTEGER AS cnt FROM ${quoteIdent(baseTableName)};`
-      );
-      const firstRow = countRes.toArray()[0] as { cnt?: number | bigint } | undefined;
-      const rowCount = Number(firstRow?.cnt ?? normalizedRows.length);
-
-      summaries.push({
-        tableName: baseTableName,
-        rowCount,
-      });
-    } finally {
+      const virtualJsonFile = `__sheet_${Date.now()}_${offset}_${baseTableName}.json`;
+      const jsonPayload = JSON.stringify(chunk);
+      await session.db.registerFileText(virtualJsonFile, jsonPayload);
       try {
-        await session.db.dropFile(virtualJsonFile);
-      } catch {
-        // Ignore cleanup failure
+        const escapedFile = virtualJsonFile.replace(/'/g, "''");
+        if (offset === 0) {
+          await session.conn.query(
+            `CREATE OR REPLACE TABLE ${quoteIdent(baseTableName)} AS SELECT * FROM read_json_auto('${escapedFile}');`
+          );
+        } else {
+          await session.conn.query(
+            `INSERT INTO ${quoteIdent(baseTableName)} SELECT * FROM read_json_auto('${escapedFile}');`
+          );
+        }
+      } finally {
+        try {
+          await session.db.dropFile(virtualJsonFile);
+        } catch {
+          // Ignore cleanup failure
+        }
+      }
+
+      if (end < totalRows) {
+        await yieldToBrowserMainThread();
       }
     }
+
+    const countRes = await session.conn.query(
+      `SELECT COUNT(*)::INTEGER AS cnt FROM ${quoteIdent(baseTableName)};`
+    );
+    const firstRow = countRes.toArray()[0] as { cnt?: number | bigint } | undefined;
+    const rowCount = Number(firstRow?.cnt ?? normalizedRows.length);
+
+    summaries.push({
+      tableName: baseTableName,
+      rowCount,
+    });
   }
 
   return summaries;

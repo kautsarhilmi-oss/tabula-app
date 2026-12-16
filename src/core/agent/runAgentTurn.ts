@@ -3,12 +3,14 @@ import { MAX_AGENT_STEPS } from '../constants';
 import {
   detectProviderFromApiKey,
   generateGeminiNativeResponse,
+  generateServerProxyResponse,
   generateZeroKeyCloudAiAnswer,
   getConfiguredApiKey,
   getDeepSeekModel,
 } from '../deepseek/client';
 import { ingestCSV } from '../duckdb/ingestCSV';
 import { ingestExcel } from '../duckdb/ingestExcel';
+import { ingestStructuredFile } from '../duckdb/ingestStructured';
 import { getRememberedFilesInMemory } from '../duckdb/initDuckDB';
 import { listTables } from '../duckdb/listTables';
 import { runSQL } from '../duckdb/runSQL';
@@ -31,7 +33,7 @@ import {
   ensureFollowUpSuggestionsBlock,
   runDeterministicLocalSynthesis,
 } from './localSynthesis';
-import { buildSystemPrompt } from './systemPrompt';
+import { buildSystemPrompt, formatPrewarmedSchemas } from './systemPrompt';
 import { createAgentTools } from './tools';
 import type { TraceBuffer } from './trace';
 
@@ -66,10 +68,17 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<string> 
     const remembered = getRememberedFilesInMemory();
     for (const file of remembered) {
       const lower = file.name.toLowerCase();
-      if (lower.endsWith('.csv')) {
+      if (lower.endsWith('.csv') || lower.endsWith('.tsv')) {
         await ingestCSV(session, file);
       } else if (lower.endsWith('.xlsx') || lower.endsWith('.xls')) {
         await ingestExcel(session, file);
+      } else if (
+        lower.endsWith('.parquet') ||
+        lower.endsWith('.json') ||
+        lower.endsWith('.jsonl') ||
+        lower.endsWith('.ndjson')
+      ) {
+        await ingestStructuredFile(session, file);
       }
     }
     tables = await listTables(session);
@@ -157,24 +166,25 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<string> 
         match = sugRegex.exec(synthesized);
       }
 
-      const schemaSummaryForCloud = prewarmedSchemas
-        .map(
-          (s) =>
-            `Table "${s.tableName}" (${s.rowCount.toLocaleString()} rows, ${s.columnCount} cols): ` +
-            s.columns
-              .map(
-                (c) =>
-                  `${c.name} (${c.type}${c.mean !== null ? `, mean=${c.mean}, median=${c.median}, min=${String(c.min)}, max=${String(c.max)}` : ''})`
-              )
-              .join('; ')
-        )
-        .join('\n');
+      // STRICT ZERO-ROW & PII-REDACTED SUMMARY (never send raw values or unredacted PII stats!)
+      const schemaSummaryForCloud = formatPrewarmedSchemas(
+        prewarmedSchemas,
+        useStatisticalSketch
+      );
 
-      const cloudNarrative = await generateZeroKeyCloudAiAnswer({
-        userPrompt: latestUserPrompt,
-        dataContextSummary: schemaSummaryForCloud,
+      const serverProxyReply = await generateServerProxyResponse({
+        systemPrompt: buildSystemPrompt(tables, prewarmedSchemas, useStatisticalSketch),
+        messages: messages.map((m) => ({ role: m.role, content: m.content })),
         abortSignal,
       });
+
+      const cloudNarrative = serverProxyReply
+        ? serverProxyReply.text
+        : await generateZeroKeyCloudAiAnswer({
+            userPrompt: latestUserPrompt,
+            dataContextSummary: schemaSummaryForCloud,
+            abortSignal,
+          });
 
       if (cloudNarrative) {
         const candidate = cloudNarrative.trim();

@@ -5,6 +5,7 @@ export function UploadStatus(): React.ReactElement | null {
   const {
     dbInitError,
     isUploading,
+    uploadProgressLabel,
     uploadError,
     tables,
     removeTable,
@@ -88,7 +89,7 @@ export function UploadStatus(): React.ReactElement | null {
             fontSize: '11.5px',
           }}
         >
-          Memuat berkas...
+          {uploadProgressLabel ?? 'Memuat berkas...'}
         </span>
       )}
       {tables.map((t) => (

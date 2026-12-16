@@ -8,10 +8,13 @@ import {
 } from '../../core/duckdb/advancedAnalytics';
 import {
   runLocalLinearForecast,
+  runLocalPivotTable,
   runQuickGroupChart,
   type LocalForecastResult,
+  type LocalPivotTableResult,
   type QuickChartResult,
 } from '../../core/duckdb/quickChartAndForecast';
+import { downloadExcelWorkbook } from '../../core/parsing/extractMermaidBlocks';
 import { compareTablesByKey, runSQL } from '../../core/duckdb/runSQL';
 import type { RowObject } from '../../core/types';
 import { useSession } from '../SessionProvider';
@@ -72,12 +75,17 @@ export function ChatPanel(): React.ReactElement {
   const [sqlErrorMsg, setSqlErrorMsg] = useState<string | null>(null);
   const [isRunningSql, setIsRunningSql] = useState<boolean>(false);
 
-  // Quick Chart Builder & Local Forecasting state (Zero-LLM)
-  const [quickToolTab, setQuickToolTab] = useState<'chart' | 'forecast'>('chart');
+  // Quick Chart Builder, Pivot Table & Local Forecasting state (Zero-LLM)
+  const [quickToolTab, setQuickToolTab] = useState<'chart' | 'pivot' | 'forecast'>('chart');
   const [quickGroupCol, setQuickGroupCol] = useState<string>('');
   const [quickMetricCol, setQuickMetricCol] = useState<string>('');
   const [quickAgg, setQuickAgg] = useState<'AVG' | 'SUM'>('AVG');
   const [quickChartData, setQuickChartData] = useState<QuickChartResult | null>(null);
+  const [pivotRowCol, setPivotRowCol] = useState<string>('');
+  const [pivotColCol, setPivotColCol] = useState<string>('');
+  const [pivotMetricCol, setPivotMetricCol] = useState<string>('');
+  const [pivotAgg, setPivotAgg] = useState<'SUM' | 'AVG' | 'COUNT'>('SUM');
+  const [pivotData, setPivotData] = useState<LocalPivotTableResult | null>(null);
   const [forecastDateCol, setForecastDateCol] = useState<string>('');
   const [forecastMetricCol, setForecastMetricCol] = useState<string>('');
   const [forecastData, setForecastData] = useState<LocalForecastResult | null>(null);
@@ -240,6 +248,17 @@ export function ChatPanel(): React.ReactElement {
     if (quickNumericCols.length > 0 && !quickNumericCols.some((c) => c.name === forecastMetricCol)) {
       setForecastMetricCol(quickNumericCols[0]!.name);
     }
+    if (quickCategoryCols.length > 0 && !quickCategoryCols.some((c) => c.name === pivotRowCol)) {
+      setPivotRowCol(quickCategoryCols[0]!.name);
+    }
+    if (quickCategoryCols.length >= 2 && !quickCategoryCols.some((c) => c.name === pivotColCol)) {
+      setPivotColCol(quickCategoryCols[1]!.name);
+    } else if (quickCategoryCols.length === 1 && !pivotColCol) {
+      setPivotColCol(quickCategoryCols[0]!.name);
+    }
+    if (quickNumericCols.length > 0 && !quickNumericCols.some((c) => c.name === pivotMetricCol)) {
+      setPivotMetricCol(quickNumericCols[0]!.name);
+    }
   }, [
     primarySchema,
     quickCategoryCols,
@@ -249,6 +268,50 @@ export function ChatPanel(): React.ReactElement {
     quickMetricCol,
     forecastDateCol,
     forecastMetricCol,
+    pivotRowCol,
+    pivotColCol,
+    pivotMetricCol,
+  ]);
+
+  useEffect(() => {
+    if (
+      !showAutoCharts ||
+      quickToolTab !== 'pivot' ||
+      !dbSession ||
+      !primarySchema ||
+      !pivotRowCol ||
+      !pivotColCol ||
+      !pivotMetricCol
+    ) {
+      return;
+    }
+    let cancelled = false;
+    runLocalPivotTable(
+      dbSession,
+      primarySchema.tableName,
+      pivotRowCol,
+      pivotColCol,
+      pivotMetricCol,
+      pivotAgg
+    )
+      .then((res) => {
+        if (!cancelled) setPivotData(res);
+      })
+      .catch(() => {
+        if (!cancelled) setPivotData(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    showAutoCharts,
+    quickToolTab,
+    dbSession,
+    primarySchema,
+    pivotRowCol,
+    pivotColCol,
+    pivotMetricCol,
+    pivotAgg,
   ]);
 
   useEffect(() => {
@@ -1443,6 +1506,28 @@ export function ChatPanel(): React.ReactElement {
                             Pembuat Grafik Cepat
                           </button>
                         )}
+                        {quickCategoryCols.length >= 2 && (
+                          <button
+                            type="button"
+                            onClick={() => setQuickToolTab('pivot')}
+                            style={{
+                              padding: '4px 10px',
+                              borderRadius: '6px',
+                              border:
+                                quickToolTab === 'pivot'
+                                  ? '1px solid #2563eb'
+                                  : '1px solid var(--border-strong)',
+                              backgroundColor:
+                                quickToolTab === 'pivot' ? '#2563eb' : 'var(--bg-card)',
+                              color: quickToolTab === 'pivot' ? '#ffffff' : 'var(--text-secondary)',
+                              fontSize: '11.5px',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            Pivot Table Silang
+                          </button>
+                        )}
                         {quickDateCols.length > 0 && (
                           <button
                             type="button"
@@ -1522,6 +1607,84 @@ export function ChatPanel(): React.ReactElement {
                               </option>
                             ))}
                           </select>
+                        </div>
+                      )}
+
+                      {quickToolTab === 'pivot' && quickCategoryCols.length >= 2 && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                          <select
+                            value={pivotRowCol}
+                            onChange={(e) => setPivotRowCol(e.target.value)}
+                            style={{
+                              padding: '3px 7px',
+                              borderRadius: '5px',
+                              border: '1px solid var(--border-strong)',
+                              backgroundColor: 'var(--bg-card)',
+                              color: 'var(--text-primary)',
+                              fontSize: '11.5px',
+                            }}
+                          >
+                            {quickCategoryCols.map((c) => (
+                              <option key={c.name} value={c.name}>
+                                Baris: {c.name}
+                              </option>
+                            ))}
+                          </select>
+                          <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>×</span>
+                          <select
+                            value={pivotColCol}
+                            onChange={(e) => setPivotColCol(e.target.value)}
+                            style={{
+                              padding: '3px 7px',
+                              borderRadius: '5px',
+                              border: '1px solid var(--border-strong)',
+                              backgroundColor: 'var(--bg-card)',
+                              color: 'var(--text-primary)',
+                              fontSize: '11.5px',
+                            }}
+                          >
+                            {quickCategoryCols.map((c) => (
+                              <option key={c.name} value={c.name}>
+                                Kolom: {c.name}
+                              </option>
+                            ))}
+                          </select>
+                          <select
+                            value={pivotAgg}
+                            onChange={(e) => setPivotAgg(e.target.value as 'SUM' | 'AVG' | 'COUNT')}
+                            style={{
+                              padding: '3px 7px',
+                              borderRadius: '5px',
+                              border: '1px solid var(--border-strong)',
+                              backgroundColor: 'var(--bg-card)',
+                              color: 'var(--text-primary)',
+                              fontSize: '11.5px',
+                            }}
+                          >
+                            <option value="SUM">Total</option>
+                            <option value="AVG">Rata-rata</option>
+                            <option value="COUNT">Jumlah Baris</option>
+                          </select>
+                          {pivotAgg !== 'COUNT' && (
+                            <select
+                              value={pivotMetricCol}
+                              onChange={(e) => setPivotMetricCol(e.target.value)}
+                              style={{
+                                padding: '3px 7px',
+                                borderRadius: '5px',
+                                border: '1px solid var(--border-strong)',
+                                backgroundColor: 'var(--bg-card)',
+                                color: 'var(--text-primary)',
+                                fontSize: '11.5px',
+                              }}
+                            >
+                              {quickNumericCols.map((c) => (
+                                <option key={c.name} value={c.name}>
+                                  {c.name}
+                                </option>
+                              ))}
+                            </select>
+                          )}
                         </div>
                       )}
 
@@ -1611,6 +1774,154 @@ export function ChatPanel(): React.ReactElement {
                             </div>
                           );
                         })}
+                      </div>
+                    )}
+
+                    {quickToolTab === 'pivot' && pivotData && (
+                      <div>
+                        <div
+                          style={{
+                            overflowX: 'auto',
+                            borderRadius: '6px',
+                            border: '1px solid var(--border-light)',
+                            backgroundColor: 'var(--bg-card)',
+                          }}
+                        >
+                          <table
+                            style={{
+                              width: '100%',
+                              borderCollapse: 'collapse',
+                              fontSize: '11.5px',
+                            }}
+                          >
+                            <thead>
+                              <tr style={{ backgroundColor: 'var(--bg-muted)' }}>
+                                <th
+                                  style={{
+                                    padding: '6px 9px',
+                                    textAlign: 'left',
+                                    color: 'var(--text-primary)',
+                                    borderBottom: '1px solid var(--border-light)',
+                                  }}
+                                >
+                                  {pivotData.rowHeader}
+                                </th>
+                                {pivotData.colHeaders.map((ch) => (
+                                  <th
+                                    key={ch}
+                                    style={{
+                                      padding: '6px 9px',
+                                      textAlign: 'right',
+                                      color: 'var(--text-secondary)',
+                                      borderBottom: '1px solid var(--border-light)',
+                                      whiteSpace: 'nowrap',
+                                    }}
+                                  >
+                                    {ch}
+                                  </th>
+                                ))}
+                                <th
+                                  style={{
+                                    padding: '6px 9px',
+                                    textAlign: 'right',
+                                    color: 'var(--text-primary)',
+                                    borderBottom: '1px solid var(--border-light)',
+                                  }}
+                                >
+                                  Subtotal
+                                </th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {pivotData.rows.map((r) => (
+                                <tr
+                                  key={r.rowLabel}
+                                  style={{ borderTop: '1px solid var(--border-subtle)' }}
+                                >
+                                  <td
+                                    style={{
+                                      padding: '5px 9px',
+                                      fontWeight: 600,
+                                      color: 'var(--text-primary)',
+                                      whiteSpace: 'nowrap',
+                                    }}
+                                  >
+                                    {r.rowLabel}
+                                  </td>
+                                  {pivotData.colHeaders.map((ch) => (
+                                    <td
+                                      key={ch}
+                                      style={{
+                                        padding: '5px 9px',
+                                        textAlign: 'right',
+                                        color: 'var(--text-body)',
+                                        fontVariantNumeric: 'tabular-nums',
+                                      }}
+                                    >
+                                      {(r.cells[ch] ?? 0).toLocaleString()}
+                                    </td>
+                                  ))}
+                                  <td
+                                    style={{
+                                      padding: '5px 9px',
+                                      textAlign: 'right',
+                                      fontWeight: 700,
+                                      color: 'var(--badge-blue-text)',
+                                      fontVariantNumeric: 'tabular-nums',
+                                    }}
+                                  >
+                                    {r.rowTotal.toLocaleString()}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                        <div
+                          style={{
+                            marginTop: '7px',
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            flexWrap: 'wrap',
+                            gap: '8px',
+                          }}
+                        >
+                          <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                            Metode: Tabulasi Silang 2-Dimensi (SQL GROUP BY {pivotRowCol} × {pivotColCol}).
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const headerRow = [
+                                pivotData.rowHeader,
+                                ...pivotData.colHeaders,
+                                'Subtotal',
+                              ];
+                              const bodyRows = pivotData.rows.map((r) => [
+                                r.rowLabel,
+                                ...pivotData.colHeaders.map((ch) => r.cells[ch] ?? 0),
+                                r.rowTotal,
+                              ]);
+                              void downloadExcelWorkbook(
+                                [{ name: 'Pivot_Table', rows: [headerRow, ...bodyRows] }],
+                                `pivot_${primarySchema.tableName}.xlsx`
+                              );
+                            }}
+                            style={{
+                              padding: '4px 10px',
+                              borderRadius: '5px',
+                              border: '1px solid var(--border-strong)',
+                              backgroundColor: 'var(--bg-card)',
+                              color: 'var(--text-primary)',
+                              fontSize: '11px',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            Unduh Pivot (.xlsx)
+                          </button>
+                        </div>
                       </div>
                     )}
 
@@ -2599,7 +2910,7 @@ export function ChatPanel(): React.ReactElement {
                   <input
                     ref={emptyFileInputRef}
                     type="file"
-                    accept=".csv,.tsv,.xlsx,.xls"
+                    accept=".csv,.tsv,.xlsx,.xls,.parquet,.json,.jsonl,.ndjson"
                     multiple
                     style={{ display: 'none' }}
                     onChange={(e) => {
@@ -2738,7 +3049,7 @@ export function ChatPanel(): React.ReactElement {
                         opacity: !isDbReady || isUploading ? 0.65 : 1,
                       }}
                     >
-                      {isUploading ? 'Memuat Tabel...' : 'Pilih Berkas Excel / CSV'}
+                      {isUploading ? 'Memuat Tabel...' : 'Pilih Excel / CSV / Parquet / JSON'}
                     </button>
 
                     <button

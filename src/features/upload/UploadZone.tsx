@@ -37,7 +37,7 @@ export function UploadZone(): React.ReactElement {
       <input
         ref={fileInputRef}
         type="file"
-        accept=".csv,.tsv,.xlsx,.xls"
+        accept=".csv,.tsv,.xlsx,.xls,.parquet,.json,.jsonl,.ndjson"
         multiple
         onChange={onInputChange}
         style={{ display: 'none' }}
@@ -51,7 +51,7 @@ export function UploadZone(): React.ReactElement {
             fileInputRef.current?.click();
           }
         }}
-        title="Unggah file CSV atau Excel"
+        title="Unggah berkas CSV, Excel, Parquet, atau JSON"
         style={{
           width: '32px',
           height: '32px',

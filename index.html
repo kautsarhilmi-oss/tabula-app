@@ -20,7 +20,23 @@
     <script>
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', function () {
-          navigator.serviceWorker.register('/sw.js').catch(function () {});
+          navigator.serviceWorker
+            .register('/sw.js')
+            .then(function (reg) {
+              if (reg.waiting) {
+                window.dispatchEvent(new CustomEvent('tabula-sw-update', { detail: reg }));
+              }
+              reg.addEventListener('updatefound', function () {
+                var nw = reg.installing;
+                if (!nw) return;
+                nw.addEventListener('statechange', function () {
+                  if (nw.state === 'installed' && navigator.serviceWorker.controller) {
+                    window.dispatchEvent(new CustomEvent('tabula-sw-update', { detail: reg }));
+                  }
+                });
+              });
+            })
+            .catch(function () {});
         });
       }
     </script>

@@ -4,5 +4,6 @@ dist/
 .env.local
 .env.*.local
 *.local
+*.zip
 .DS_Store
 Thumbs.db

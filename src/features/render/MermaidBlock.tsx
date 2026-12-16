@@ -1,147 +1,54 @@
-import mermaid from 'mermaid';
 import DOMPurify from 'dompurify';
-import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   downloadChartRowsAsCsv,
   downloadChartsAsExcelWorkbook,
   parseMermaidChartToRows,
 } from '../../core/parsing/extractMermaidBlocks';
 
+const CHART_PALETTE = [
+  '#2563eb',
+  '#0d9488',
+  '#4f46e5',
+  '#d97706',
+  '#e11d48',
+  '#0284c7',
+  '#16a34a',
+  '#7c3aed',
+];
+
+type InteractiveChartKind = 'bar' | 'line' | 'pie';
+
 let lastMermaidTheme: 'light' | 'dark' | null = null;
 
-function configureMermaidForTheme(isDark: boolean): void {
+async function renderWithLazyMermaid(
+  safeDiagramId: string,
+  code: string,
+  isDark: boolean
+): Promise<string> {
+  const mermaidMod = await import('mermaid');
+  const mermaid = mermaidMod.default;
   const mode: 'light' | 'dark' = isDark ? 'dark' : 'light';
-  if (lastMermaidTheme === mode) {
-    return;
+  if (lastMermaidTheme !== mode) {
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: isDark ? 'dark' : 'default',
+      securityLevel: 'strict',
+      fontFamily: '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+      flowchart: {
+        htmlLabels: false,
+        curve: 'basis',
+        padding: 16,
+      },
+    });
+    lastMermaidTheme = mode;
   }
-  mermaid.initialize({
-    startOnLoad: false,
-    theme: 'base',
-    securityLevel: 'strict',
-    fontFamily: '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
-    flowchart: {
-      htmlLabels: false,
-      curve: 'basis',
-      padding: 16,
-      nodeSpacing: 45,
-      rankSpacing: 55,
-    },
-    pie: {
-      textPosition: 0.72,
-    },
-    themeVariables: isDark
-      ? {
-          darkMode: true,
-          background: 'transparent',
-          fontFamily: '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
-          fontSize: '13px',
-          primaryColor: '#1e293b',
-          primaryTextColor: '#f1f5f9',
-          primaryBorderColor: '#3b82f6',
-          secondaryColor: '#0f2942',
-          secondaryTextColor: '#f1f5f9',
-          secondaryBorderColor: '#0ea5e9',
-          tertiaryColor: '#181b22',
-          tertiaryTextColor: '#e2e8f0',
-          tertiaryBorderColor: '#373c4b',
-          lineColor: '#94a3b8',
-          textColor: '#f1f5f9',
-          mainBkg: '#14161b',
-          nodeBorder: '#3b82f6',
-          clusterBkg: '#181b22',
-          clusterBorder: '#272b36',
-          titleColor: '#f8fafc',
-          edgeLabelBackground: '#14161b',
-          pie1: '#3b82f6',
-          pie2: '#14b8a6',
-          pie3: '#6366f1',
-          pie4: '#f59e0b',
-          pie5: '#f43f5e',
-          pie6: '#0ea5e9',
-          pie7: '#22c55e',
-          pie8: '#a855f7',
-          pieTitleTextSize: '15px',
-          pieTitleTextColor: '#f8fafc',
-          pieSectionTextSize: '12px',
-          pieSectionTextColor: '#ffffff',
-          pieLegendTextSize: '12.5px',
-          pieLegendTextColor: '#e2e8f0',
-          pieStrokeColor: '#14161b',
-          pieStrokeWidth: '2px',
-          pieOuterStrokeWidth: '1px',
-          pieOuterStrokeColor: '#272b36',
-          pieOpacity: '0.95',
-          xyChart: {
-            backgroundColor: 'transparent',
-            titleColor: '#f8fafc',
-            xAxisTitleColor: '#cbd5e1',
-            xAxisLabelColor: '#e2e8f0',
-            xAxisTickColor: '#373c4b',
-            xAxisLineColor: '#373c4b',
-            yAxisTitleColor: '#cbd5e1',
-            yAxisLabelColor: '#e2e8f0',
-            yAxisTickColor: '#373c4b',
-            yAxisLineColor: '#373c4b',
-            plotColorPalette: '#3b82f6,#14b8a6,#6366f1,#f59e0b,#f43f5e,#0ea5e9',
-          },
-        }
-      : {
-          darkMode: false,
-          background: '#ffffff',
-          fontFamily: '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
-          fontSize: '13px',
-          primaryColor: '#eff6ff',
-          primaryTextColor: '#0f172a',
-          primaryBorderColor: '#2563eb',
-          secondaryColor: '#f0fdf4',
-          secondaryTextColor: '#0f172a',
-          secondaryBorderColor: '#16a34a',
-          tertiaryColor: '#f8fafc',
-          tertiaryTextColor: '#1e293b',
-          tertiaryBorderColor: '#cbd5e1',
-          lineColor: '#64748b',
-          textColor: '#0f172a',
-          mainBkg: '#ffffff',
-          nodeBorder: '#2563eb',
-          clusterBkg: '#f8fafc',
-          clusterBorder: '#cbd5e1',
-          titleColor: '#0f172a',
-          edgeLabelBackground: '#ffffff',
-          pie1: '#2563eb',
-          pie2: '#0d9488',
-          pie3: '#4f46e5',
-          pie4: '#d97706',
-          pie5: '#e11d48',
-          pie6: '#0284c7',
-          pie7: '#16a34a',
-          pie8: '#7c3aed',
-          pieTitleTextSize: '15px',
-          pieTitleTextColor: '#0f172a',
-          pieSectionTextSize: '12px',
-          pieSectionTextColor: '#ffffff',
-          pieLegendTextSize: '12.5px',
-          pieLegendTextColor: '#1e293b',
-          pieStrokeColor: '#ffffff',
-          pieStrokeWidth: '2px',
-          pieOuterStrokeWidth: '1px',
-          pieOuterStrokeColor: '#e2e8f0',
-          pieOpacity: '0.95',
-          xyChart: {
-            backgroundColor: '#ffffff',
-            titleColor: '#0f172a',
-            xAxisTitleColor: '#475569',
-            xAxisLabelColor: '#334155',
-            xAxisTickColor: '#cbd5e1',
-            xAxisLineColor: '#cbd5e1',
-            yAxisTitleColor: '#475569',
-            yAxisLabelColor: '#334155',
-            yAxisTickColor: '#cbd5e1',
-            yAxisLineColor: '#cbd5e1',
-            plotColorPalette: '#2563eb,#0d9488,#4f46e5,#d97706,#e11d48,#0284c7',
-          },
-        },
-  });
-  lastMermaidTheme = mode;
+  const { svg } = await mermaid.render(safeDiagramId, code);
+  return DOMPurify.sanitize(svg, {
+    USE_PROFILES: { svg: true, svgFilters: true },
+    FORBID_TAGS: ['foreignObject', 'script', 'iframe', 'object', 'embed'],
+    FORBID_ATTR: ['onload', 'onclick'],
+  }).replace(/max-width:\s*[^;"]+;?/gi, '');
 }
 
 export interface MermaidBlockProps {
@@ -150,13 +57,30 @@ export interface MermaidBlockProps {
 
 export function MermaidBlock({ code }: MermaidBlockProps): React.ReactElement {
   const rawId = useId();
+  const nativeSvgRef = useRef<SVGSVGElement | null>(null);
   const [svgHtml, setSvgHtml] = useState<string>('');
   const [renderError, setRenderError] = useState<string | null>(null);
   const [zoom, setZoom] = useState<number>(100);
   const [showSource, setShowSource] = useState<boolean>(false);
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [themeMode, setThemeMode] = useState<'light' | 'dark'>(() =>
     document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light'
   );
+
+  const parsedChart = useMemo(() => parseMermaidChartToRows(code), [code]);
+  const hasTabularChartData = parsedChart.rows.length > 0;
+
+  const defaultKind: InteractiveChartKind = useMemo(() => {
+    const t = parsedChart.chartType.toLowerCase();
+    if (t.includes('pie')) return 'pie';
+    if (t.includes('line')) return 'line';
+    return 'bar';
+  }, [parsedChart.chartType]);
+
+  const [chartKind, setChartKind] = useState<InteractiveChartKind>(defaultKind);
+  useEffect(() => {
+    setChartKind(defaultKind);
+  }, [defaultKind]);
 
   useEffect(() => {
     const onThemeChange = (e: Event): void => {
@@ -170,45 +94,45 @@ export function MermaidBlock({ code }: MermaidBlockProps): React.ReactElement {
     return () => window.removeEventListener('tabula-theme-change', onThemeChange);
   }, []);
 
+  // Only load the 3.16 MB Mermaid bundle for non-chart diagrams (flowcharts, ER, sequence)
   useEffect(() => {
+    if (hasTabularChartData) {
+      setRenderError(null);
+      return;
+    }
     let cancelled = false;
-    configureMermaidForTheme(themeMode === 'dark');
-
     const safeDiagramId = `mermaid_${rawId.replace(/[^a-zA-Z0-9]/g, '')}_${Date.now()}`;
-
-    mermaid
-      .render(safeDiagramId, code)
-      .then(({ svg }) => {
+    renderWithLazyMermaid(safeDiagramId, code, themeMode === 'dark')
+      .then((purified) => {
         if (!cancelled) {
-          const purifiedSvg = DOMPurify.sanitize(svg, {
-            USE_PROFILES: { svg: true, svgFilters: true },
-            FORBID_TAGS: ['foreignObject', 'script', 'iframe', 'object', 'embed'],
-            FORBID_ATTR: ['onload', 'onclick'],
-          }).replace(/max-width:\s*[^;"]+;?/gi, '');
-          setSvgHtml(purifiedSvg);
+          setSvgHtml(purified);
           setRenderError(null);
         }
       })
       .catch((err: unknown) => {
         if (!cancelled) {
-          const message = err instanceof Error ? err.message : String(err);
-          setRenderError(message);
+          setRenderError(err instanceof Error ? err.message : String(err));
         }
       });
 
     return () => {
       cancelled = true;
     };
-  }, [code, rawId, themeMode]);
+  }, [code, hasTabularChartData, rawId, themeMode]);
 
-  const parsedChart = useMemo(() => parseMermaidChartToRows(code), [code]);
-  const hasTabularChartData = parsedChart.rows.length > 0;
+  const getCurrentSvgMarkup = useCallback((): string => {
+    if (hasTabularChartData && nativeSvgRef.current) {
+      const clone = nativeSvgRef.current.cloneNode(true) as SVGSVGElement;
+      clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+      return new XMLSerializer().serializeToString(clone);
+    }
+    return svgHtml;
+  }, [hasTabularChartData, svgHtml]);
 
   const handleDownloadSvg = useCallback((): void => {
-    if (!svgHtml) {
-      return;
-    }
-    const blob = new Blob([svgHtml], { type: 'image/svg+xml;charset=utf-8' });
+    const markup = getCurrentSvgMarkup();
+    if (!markup) return;
+    const blob = new Blob([markup], { type: 'image/svg+xml;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
@@ -217,17 +141,18 @@ export function MermaidBlock({ code }: MermaidBlockProps): React.ReactElement {
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
-  }, [svgHtml]);
+  }, [getCurrentSvgMarkup]);
 
   const handleDownloadPng = useCallback((): void => {
-    if (!svgHtml) return;
-    const svgBlob = new Blob([svgHtml], { type: 'image/svg+xml;charset=utf-8' });
+    const markup = getCurrentSvgMarkup();
+    if (!markup) return;
+    const svgBlob = new Blob([markup], { type: 'image/svg+xml;charset=utf-8' });
     const url = URL.createObjectURL(svgBlob);
     const img = new Image();
     img.onload = () => {
       const scale = 2;
-      const w = Math.max(680, img.width || 680);
-      const h = Math.max(400, img.height || 400);
+      const w = Math.max(720, img.width || 720);
+      const h = Math.max(380, img.height || 380);
       const canvas = document.createElement('canvas');
       canvas.width = w * scale;
       canvas.height = h * scale;
@@ -251,22 +176,23 @@ export function MermaidBlock({ code }: MermaidBlockProps): React.ReactElement {
       URL.revokeObjectURL(url);
     };
     img.src = url;
-  }, [parsedChart.title, svgHtml]);
+  }, [getCurrentSvgMarkup, parsedChart.title, themeMode]);
 
   const handleDownloadExcel = useCallback((): void => {
     const safeName = parsedChart.title
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '_')
       .slice(0, 36);
-    void downloadChartsAsExcelWorkbook([code], `grafik_${safeName || 'chart'}.xlsx`)
-      .catch((error: unknown) => setRenderError(error instanceof Error ? error.message : String(error)));
+    void downloadChartsAsExcelWorkbook([code], `grafik_${safeName || 'chart'}.xlsx`).catch(
+      (error: unknown) => setRenderError(error instanceof Error ? error.message : String(error))
+    );
   }, [code, parsedChart.title]);
 
   const handleDownloadCsv = useCallback((): void => {
     downloadChartRowsAsCsv(code);
   }, [code]);
 
-  if (renderError) {
+  if (renderError && !hasTabularChartData) {
     return (
       <div
         style={{
@@ -304,6 +230,278 @@ export function MermaidBlock({ code }: MermaidBlockProps): React.ReactElement {
     );
   }
 
+  const isDark = themeMode === 'dark';
+  const textPrimary = isDark ? '#f8fafc' : '#0f172a';
+  const textSecondary = isDark ? '#cbd5e1' : '#334155';
+  const textMuted = isDark ? '#94a3b8' : '#64748b';
+  const gridStroke = isDark ? '#272b36' : '#e2e8f0';
+  const bgSurface = isDark ? '#14161b' : '#ffffff';
+
+  const rows = parsedChart.rows;
+  const maxAbsVal = Math.max(
+    1,
+    ...rows.map((r) => (Number.isFinite(r.Nilai) ? Math.abs(r.Nilai) : 0))
+  );
+  const hoveredItem = hoveredIdx !== null ? rows[hoveredIdx] ?? null : null;
+
+  const renderNativeSvgChart = (): React.ReactElement => {
+    const svgW = 700;
+    const svgH = chartKind === 'pie' ? 320 : 340;
+    const padLeft = 64;
+    const padRight = 28;
+    const padTop = 52;
+    const padBottom = 68;
+    const plotW = svgW - padLeft - padRight;
+    const plotH = svgH - padTop - padBottom;
+
+    if (chartKind === 'pie') {
+      const total = Math.max(
+        0.0001,
+        rows.reduce((acc, r) => acc + Math.max(0, r.Nilai), 0)
+      );
+      const cx = 195;
+      const cy = 175;
+      const outerR = 96;
+      const innerR = 50;
+      let startAngle = -Math.PI / 2;
+
+      return (
+        <svg
+          ref={nativeSvgRef}
+          viewBox={`0 0 ${svgW} ${svgH}`}
+          width="100%"
+          style={{ maxWidth: '700px', height: 'auto', display: 'block' }}
+        >
+          <rect width={svgW} height={svgH} fill={bgSurface} rx="8" />
+          <text
+            x={24}
+            y={30}
+            fill={textPrimary}
+            fontSize="14"
+            fontWeight="700"
+            fontFamily="Inter, system-ui, sans-serif"
+          >
+            {parsedChart.title}
+          </text>
+          {rows.map((r, idx) => {
+            const val = Math.max(0, r.Nilai);
+            const angle = (val / total) * Math.PI * 2;
+            const endAngle = startAngle + angle;
+            const largeArc = angle > Math.PI ? 1 : 0;
+            const x1 = cx + outerR * Math.cos(startAngle);
+            const y1 = cy + outerR * Math.sin(startAngle);
+            const x2 = cx + outerR * Math.cos(endAngle);
+            const y2 = cy + outerR * Math.sin(endAngle);
+            const ix1 = cx + innerR * Math.cos(endAngle);
+            const iy1 = cy + innerR * Math.sin(endAngle);
+            const ix2 = cx + innerR * Math.cos(startAngle);
+            const iy2 = cy + innerR * Math.sin(startAngle);
+            startAngle = endAngle;
+            const color = CHART_PALETTE[idx % CHART_PALETTE.length]!;
+            const d =
+              rows.length === 1
+                ? `M ${cx} ${cy - outerR} A ${outerR} ${outerR} 0 1 1 ${cx - 0.01} ${cy - outerR} Z`
+                : `M ${x1} ${y1} A ${outerR} ${outerR} 0 ${largeArc} 1 ${x2} ${y2} L ${ix1} ${iy1} A ${innerR} ${innerR} 0 ${largeArc} 0 ${ix2} ${iy2} Z`;
+            return (
+              <path
+                key={r.Kategori + idx}
+                d={d}
+                fill={color}
+                stroke={bgSurface}
+                strokeWidth={2}
+                opacity={hoveredIdx === null || hoveredIdx === idx ? 1 : 0.45}
+                style={{ cursor: 'pointer', transition: 'opacity 0.15s' }}
+                onMouseEnter={() => setHoveredIdx(idx)}
+                onMouseLeave={() => setHoveredIdx(null)}
+              />
+            );
+          })}
+          {rows.slice(0, 8).map((r, idx) => {
+            const color = CHART_PALETTE[idx % CHART_PALETTE.length]!;
+            const ly = 74 + idx * 28;
+            return (
+              <g
+                key={`leg_${idx}`}
+                style={{ cursor: 'pointer' }}
+                onMouseEnter={() => setHoveredIdx(idx)}
+                onMouseLeave={() => setHoveredIdx(null)}
+              >
+                <rect x={335} y={ly - 10} width={12} height={12} rx={3} fill={color} />
+                <text
+                  x={354}
+                  y={ly}
+                  fill={hoveredIdx === idx ? textPrimary : textSecondary}
+                  fontSize="12"
+                  fontWeight={hoveredIdx === idx ? '700' : '500'}
+                  fontFamily="Inter, system-ui, sans-serif"
+                >
+                  {r.Kategori.slice(0, 26)} — {r.Nilai.toLocaleString()} ({r.Persentase_Pct}%)
+                </text>
+              </g>
+            );
+          })}
+        </svg>
+      );
+    }
+
+    const ticks = [0, 0.25, 0.5, 0.75, 1];
+    const stepX = plotW / Math.max(1, rows.length);
+    const barW = Math.min(54, Math.max(14, stepX * 0.58));
+
+    const points = rows.map((r, idx) => {
+      const cx = padLeft + stepX * idx + stepX / 2;
+      const ratio = Math.max(0, Math.min(1, Math.abs(r.Nilai) / maxAbsVal));
+      const cy = padTop + plotH - ratio * plotH;
+      return { cx, cy, ratio, row: r, idx };
+    });
+
+    const linePath = points
+      .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.cx.toFixed(1)} ${p.cy.toFixed(1)}`)
+      .join(' ');
+
+    return (
+      <svg
+        ref={nativeSvgRef}
+        viewBox={`0 0 ${svgW} ${svgH}`}
+        width="100%"
+        style={{ maxWidth: '700px', height: 'auto', display: 'block' }}
+      >
+        <rect width={svgW} height={svgH} fill={bgSurface} rx="8" />
+        <text
+          x={padLeft}
+          y={28}
+          fill={textPrimary}
+          fontSize="14"
+          fontWeight="700"
+          fontFamily="Inter, system-ui, sans-serif"
+        >
+          {parsedChart.title}
+        </text>
+
+        {ticks.map((t) => {
+          const y = padTop + plotH - t * plotH;
+          const val = Number((maxAbsVal * t).toFixed(maxAbsVal >= 10 ? 0 : 2));
+          return (
+            <g key={t}>
+              <line
+                x1={padLeft}
+                y1={y}
+                x2={svgW - padRight}
+                y2={y}
+                stroke={gridStroke}
+                strokeDasharray={t === 0 ? undefined : '3 3'}
+              />
+              <text
+                x={padLeft - 8}
+                y={y + 4}
+                textAnchor="end"
+                fill={textMuted}
+                fontSize="10.5"
+                fontFamily="Inter, system-ui, sans-serif"
+              >
+                {val.toLocaleString()}
+              </text>
+            </g>
+          );
+        })}
+
+        {chartKind === 'bar' &&
+          points.map((p) => {
+            const h = Math.max(3, p.ratio * plotH);
+            const x = p.cx - barW / 2;
+            const y = padTop + plotH - h;
+            const color = CHART_PALETTE[p.idx % CHART_PALETTE.length]!;
+            const isHovered = hoveredIdx === p.idx;
+            return (
+              <g
+                key={p.idx}
+                style={{ cursor: 'pointer' }}
+                onMouseEnter={() => setHoveredIdx(p.idx)}
+                onMouseLeave={() => setHoveredIdx(null)}
+              >
+                <rect
+                  x={x}
+                  y={y}
+                  width={barW}
+                  height={h}
+                  rx={4}
+                  fill={color}
+                  opacity={hoveredIdx === null || isHovered ? 0.94 : 0.45}
+                />
+                <text
+                  x={p.cx}
+                  y={y - 6}
+                  textAnchor="middle"
+                  fill={isHovered ? textPrimary : textSecondary}
+                  fontSize="10.5"
+                  fontWeight={isHovered ? '700' : '600'}
+                  fontFamily="Inter, system-ui, sans-serif"
+                >
+                  {p.row.Nilai.toLocaleString()}
+                </text>
+              </g>
+            );
+          })}
+
+        {chartKind === 'line' && (
+          <>
+            <path d={linePath} fill="none" stroke="#2563eb" strokeWidth={2.75} />
+            {points.map((p) => {
+              const isHovered = hoveredIdx === p.idx;
+              return (
+                <g
+                  key={p.idx}
+                  style={{ cursor: 'pointer' }}
+                  onMouseEnter={() => setHoveredIdx(p.idx)}
+                  onMouseLeave={() => setHoveredIdx(null)}
+                >
+                  <circle
+                    cx={p.cx}
+                    cy={p.cy}
+                    r={isHovered ? 6.5 : 4.5}
+                    fill="#2563eb"
+                    stroke={bgSurface}
+                    strokeWidth={2}
+                  />
+                  <text
+                    x={p.cx}
+                    y={p.cy - 10}
+                    textAnchor="middle"
+                    fill={textSecondary}
+                    fontSize="10.5"
+                    fontWeight="600"
+                    fontFamily="Inter, system-ui, sans-serif"
+                  >
+                    {p.row.Nilai.toLocaleString()}
+                  </text>
+                </g>
+              );
+            })}
+          </>
+        )}
+
+        {points.map((p) => {
+          const shortLabel =
+            p.row.Kategori.length > 14 ? `${p.row.Kategori.slice(0, 13)}…` : p.row.Kategori;
+          return (
+            <text
+              key={`lbl_${p.idx}`}
+              x={p.cx}
+              y={padTop + plotH + 20}
+              textAnchor="middle"
+              fill={hoveredIdx === p.idx ? textPrimary : textSecondary}
+              fontSize="11"
+              fontWeight={hoveredIdx === p.idx ? '700' : '500'}
+              fontFamily="Inter, system-ui, sans-serif"
+            >
+              {shortLabel}
+            </text>
+          );
+        })}
+      </svg>
+    );
+  };
+
   return (
     <div
       style={{
@@ -314,7 +512,6 @@ export function MermaidBlock({ code }: MermaidBlockProps): React.ReactElement {
         overflow: 'hidden',
       }}
     >
-      {/* Clean Chart Toolbar */}
       <div
         style={{
           padding: '8px 12px',
@@ -327,15 +524,53 @@ export function MermaidBlock({ code }: MermaidBlockProps): React.ReactElement {
           gap: '8px',
         }}
       >
-        <span
-          style={{
-            fontSize: '11.5px',
-            fontWeight: 600,
-            color: 'var(--text-secondary)',
-          }}
-        >
-          Grafik Visual
-        </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <span
+            style={{
+              fontSize: '11.5px',
+              fontWeight: 600,
+              color: 'var(--text-secondary)',
+            }}
+          >
+            Grafik Interaktif
+          </span>
+          {hasTabularChartData && !showSource && (
+            <div
+              style={{
+                display: 'inline-flex',
+                borderRadius: '5px',
+                border: '1px solid var(--border-strong)',
+                overflow: 'hidden',
+                backgroundColor: 'var(--bg-card)',
+              }}
+            >
+              {(
+                [
+                  ['bar', 'Batang'],
+                  ['line', 'Garis'],
+                  ['pie', 'Proporsi'],
+                ] as const
+              ).map(([kind, label]) => (
+                <button
+                  key={kind}
+                  type="button"
+                  onClick={() => setChartKind(kind)}
+                  style={{
+                    border: 'none',
+                    padding: '2px 8px',
+                    fontSize: '11px',
+                    fontWeight: chartKind === kind ? 600 : 500,
+                    backgroundColor: chartKind === kind ? '#2563eb' : 'transparent',
+                    color: chartKind === kind ? '#ffffff' : 'var(--text-secondary)',
+                    cursor: 'pointer',
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
           {!showSource && (
@@ -446,14 +681,14 @@ export function MermaidBlock({ code }: MermaidBlockProps): React.ReactElement {
               borderRadius: '5px',
               border: '1px solid var(--border-strong)',
               backgroundColor: 'var(--bg-card)',
-              color: 'var(--text-secondary)',
+              color: 'var(--text-primary)',
               fontSize: '11px',
-              fontWeight: 500,
+              fontWeight: 600,
               cursor: 'pointer',
             }}
-            title="Unduh gambar grafik (.png)"
+            title="Unduh gambar grafik resolusi tinggi (.png)"
           >
-            PNG
+            Unduh PNG
           </button>
 
           <button
@@ -493,6 +728,29 @@ export function MermaidBlock({ code }: MermaidBlockProps): React.ReactElement {
         </div>
       </div>
 
+      {hasTabularChartData && hoveredItem && !showSource && (
+        <div
+          style={{
+            padding: '6px 14px',
+            backgroundColor: 'var(--badge-blue-bg)',
+            borderBottom: '1px solid var(--border-light)',
+            color: 'var(--badge-blue-text)',
+            fontSize: '11.5px',
+            display: 'flex',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '8px',
+          }}
+        >
+          <span>
+            <strong>{hoveredItem.Kategori}</strong>
+          </span>
+          <span style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>
+            Nilai: {hoveredItem.Nilai.toLocaleString()} · Proporsi: {hoveredItem.Persentase_Pct}%
+          </span>
+        </div>
+      )}
+
       {showSource ? (
         <pre
           style={{
@@ -511,7 +769,7 @@ export function MermaidBlock({ code }: MermaidBlockProps): React.ReactElement {
         <div
           className="mermaid-svg-wrapper"
           style={{
-            padding: '20px 16px',
+            padding: '16px',
             overflowX: 'auto',
             backgroundColor: 'var(--bg-card)',
             display: 'flex',
@@ -520,15 +778,30 @@ export function MermaidBlock({ code }: MermaidBlockProps): React.ReactElement {
             minHeight: '180px',
           }}
         >
-          <div
-            style={{
-              transform: `scale(${zoom / 100})`,
-              transformOrigin: 'center center',
-              transition: 'transform 0.15s ease',
-              display: 'inline-block',
-            }}
-            dangerouslySetInnerHTML={{ __html: svgHtml }}
-          />
+          {hasTabularChartData ? (
+            <div
+              style={{
+                width: '100%',
+                display: 'flex',
+                justifyContent: 'center',
+                transform: `scale(${zoom / 100})`,
+                transformOrigin: 'center center',
+                transition: 'transform 0.15s ease',
+              }}
+            >
+              {renderNativeSvgChart()}
+            </div>
+          ) : (
+            <div
+              style={{
+                transform: `scale(${zoom / 100})`,
+                transformOrigin: 'center center',
+                transition: 'transform 0.15s ease',
+                display: 'inline-block',
+              }}
+              dangerouslySetInnerHTML={{ __html: svgHtml }}
+            />
+          )}
         </div>
       )}
     </div>
