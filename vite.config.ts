@@ -1,10 +1,14 @@
+import fs from 'node:fs';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
+const canonicalRoot = fs.realpathSync.native(process.cwd());
+
 export default defineConfig({
+  root: canonicalRoot,
   plugins: [react()],
   optimizeDeps: {
-    include: ['react', 'react-dom', 'xlsx', 'react-markdown', 'remark-gfm'],
+    include: ['react', 'react-dom', 'react-markdown', 'remark-gfm'],
     exclude: ['@duckdb/duckdb-wasm'],
   },
   server: {
@@ -53,7 +57,7 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (id.includes('@duckdb/duckdb-wasm')) return 'vendor-duckdb';
-          if (id.includes('/node_modules/xlsx/')) return 'vendor-excel';
+          if (id.includes('/node_modules/@xlsxflow/')) return 'vendor-excel';
           if (id.includes('/node_modules/mermaid/')) return 'vendor-charts';
           if (id.includes('/node_modules/react/')) return 'vendor-react';
           if (id.includes('/node_modules/@ai-sdk/') || id.includes('/node_modules/ai/')) return 'vendor-ai';

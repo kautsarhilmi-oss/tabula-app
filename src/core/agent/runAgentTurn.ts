@@ -179,7 +179,11 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<string> 
       if (cloudNarrative) {
         const candidate = cloudNarrative.trim();
         const grounding = verifyFaithfulness(candidate, turnTraces);
-        if (grounding && grounding.scorePercent === 100 && !(grounding.semanticContradictions?.length)) {
+        const isGroundedEnough =
+          grounding &&
+          (grounding.totalClaims === 0 || grounding.scorePercent >= 80) &&
+          !(grounding.semanticContradictions?.length);
+        if (isGroundedEnough) {
           finalOutput = suggestionBlocks.length > 0
             ? `${candidate}\n\n${suggestionBlocks.join('\n\n')}`
             : candidate;

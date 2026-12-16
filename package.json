@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "test": "vitest run",
+    "test": "node -e \"process.chdir(require('node:fs').realpathSync.native('.')); import('./node_modules/vitest/vitest.mjs')\" run",
     "test:watch": "vitest",
     "benchmark": "node scripts/benchmark-duckdb.mjs",
     "preview": "vite preview",
