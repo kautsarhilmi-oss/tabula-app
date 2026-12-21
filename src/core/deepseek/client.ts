@@ -1,4 +1,4 @@
-import { createDeepSeek, type DeepSeekProvider } from '@ai-sdk/deepseek';
+import type { DeepSeekProvider } from '@ai-sdk/deepseek';
 import {
   DEEPSEEK_MODEL_ID,
   STORAGE_KEYS,
@@ -318,7 +318,7 @@ const resilientDeepSeekFetch: typeof fetch = async (input, init) => {
   return response;
 };
 
-export function createDeepSeekClient(overrideKey?: string): DeepSeekProvider {
+export async function createDeepSeekClient(overrideKey?: string): Promise<DeepSeekProvider> {
   const apiKey = getConfiguredApiKey(overrideKey);
   if (!apiKey || apiKey === 'sk-your-deepseek-api-key-here') {
     throw new Error(
@@ -326,6 +326,7 @@ export function createDeepSeekClient(overrideKey?: string): DeepSeekProvider {
     );
   }
 
+  const { createDeepSeek } = await import('@ai-sdk/deepseek');
   return createDeepSeek({
     apiKey,
     baseURL: getConfiguredBaseUrl(overrideKey),
@@ -333,11 +334,11 @@ export function createDeepSeekClient(overrideKey?: string): DeepSeekProvider {
   });
 }
 
-export function getDeepSeekModel(
+export async function getDeepSeekModel(
   overrideKey?: string,
   overrideModel?: string
-): ReturnType<DeepSeekProvider> {
-  const provider = createDeepSeekClient(overrideKey);
+): Promise<ReturnType<DeepSeekProvider>> {
+  const provider = await createDeepSeekClient(overrideKey);
   return provider(getConfiguredModelId(overrideModel, overrideKey));
 }
 

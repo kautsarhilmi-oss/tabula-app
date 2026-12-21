@@ -54,7 +54,7 @@ Aplikasi akan berjalan di `http://localhost:5173`.
 ### Pengujian Unit & Verifikasi Build
 ```bash
 # Menjalankan seluruh unit test (Vitest)
-./node_modules/.bin/vitest run
+npm test
 
 # Pemeriksaan tipe TypeScript & build produksi
 npm run typecheck
@@ -78,3 +78,4 @@ GEMINI_API_KEY=your_gemini_api_key
 - `src/core/agent/` — Orkestrasi agen ReAct, *Compiler-Guided Self-Healing SQL*, sintesis lokal deterministik, dan telemetri audit FNV-1a.
 - `src/features/` — Antarmuka pengguna React (panel percakapan, pratinjau tabel, grafik visual, konsol SQL, dan ekspor laporan).
 - `api/chat.js` — *Stateless Vercel Edge Proxy* dengan pembatasan laju (*rate limiting*) dan proteksi *origin*.
+- `docs/` & `datasets/` — Dokumentasi teknis, naskah penelitian, serta dataset pengujian standar.

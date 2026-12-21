@@ -10,7 +10,7 @@ const db = await createDuckDB(bundles, new VoidLogger(), NODE_RUNTIME);
 await db.instantiate();
 db.open({ path: ':memory:' });
 const conn = db.connect();
-const files = ['DATASET_UJI_LENGKAP_TESIS.csv', 'DATASET_UJI_LENGKAP_TESIS.xlsx'];
+const files = ['datasets/DATASET_UJI_LENGKAP_TESIS.csv', 'datasets/DATASET_UJI_LENGKAP_TESIS.xlsx'];
 const report = { benchmarkDate: new Date().toISOString(), environment: { node: process.version, platform: process.platform, arch: process.arch }, cases: [] };
 const query = async (sql) => conn.query(sql).toArray();
 for (const path of files) {
@@ -47,7 +47,7 @@ for (const path of files) {
   report.cases.push({ file: path, bytes: fileStat.size, rows: Number(cnt), importMs, countMs, aggregationMs, checkedRows: Number(rows), meanSatisfaction: mean_satisfaction, meanResponseDelayMinutes: mean_delay, memoryRssAfterMB: Math.round(process.memoryUsage().rss / 1024 / 1024) });
   await query(`DROP TABLE ${table}`);
 }
-const csvPath = 'DATASET_UJI_LENGKAP_TESIS.csv';
+const csvPath = 'datasets/DATASET_UJI_LENGKAP_TESIS.csv';
 const csvBytes = await readFile(csvPath);
 const estimatedBytesPerRow = Math.max(1, Math.ceil(csvBytes.byteLength / report.cases[0].rows));
 const targetRows = 250000;

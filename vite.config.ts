@@ -53,6 +53,7 @@ export default defineConfig({
   },
   build: {
     target: 'esnext',
+    chunkSizeWarningLimit: 3500,
     rollupOptions: {
       output: {
         manualChunks(id) {
@@ -60,7 +61,11 @@ export default defineConfig({
           if (id.includes('/node_modules/@xlsxflow/')) return 'vendor-excel';
           if (id.includes('/node_modules/mermaid/')) return 'vendor-charts';
           if (id.includes('/node_modules/react/')) return 'vendor-react';
-          if (id.includes('/node_modules/@ai-sdk/') || id.includes('/node_modules/ai/')) return 'vendor-ai';
+          if (
+            id.includes('/node_modules/@ai-sdk/') ||
+            id.includes('/node_modules/ai/') ||
+            id.includes('/node_modules/zod/')
+          ) return 'vendor-ai';
           if (
             id.includes('/node_modules/react-markdown/') ||
             id.includes('/node_modules/remark-') ||

@@ -244,7 +244,7 @@ export function DataTable({ rows, parseError }: DataTableProps): React.ReactElem
                 padding: '3px 8px',
                 borderRadius: '5px',
                 border: '1px solid var(--border-strong)',
-                backgroundColor: showBars ? '#eff6ff' : 'var(--bg-card)',
+                backgroundColor: showBars ? 'var(--badge-blue-bg)' : 'var(--bg-card)',
                 color: showBars ? 'var(--badge-blue-text)' : 'var(--text-secondary)',
                 fontSize: '11px',
                 fontWeight: 500,

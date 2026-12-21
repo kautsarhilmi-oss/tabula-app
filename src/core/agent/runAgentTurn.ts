@@ -1,14 +1,16 @@
-import { stepCountIs, streamText, type ModelMessage } from 'ai';
+import type { ModelMessage } from 'ai';
 import { MAX_AGENT_STEPS } from '../constants';
 import {
+  checkServerProxyStatus,
   detectProviderFromApiKey,
   generateGeminiNativeResponse,
   generateServerProxyResponse,
   generateZeroKeyCloudAiAnswer,
   getConfiguredApiKey,
   getDeepSeekModel,
+  type GeminiConversationMessage,
 } from '../deepseek/client';
-import { ingestCSV } from '../duckdb/ingestCSV';
+import { ingestCSV, quoteIdent } from '../duckdb/ingestCSV';
 import { ingestExcel } from '../duckdb/ingestExcel';
 import { ingestStructuredFile } from '../duckdb/ingestStructured';
 import { getRememberedFilesInMemory } from '../duckdb/initDuckDB';
@@ -34,7 +36,6 @@ import {
   runDeterministicLocalSynthesis,
 } from './localSynthesis';
 import { buildSystemPrompt, formatPrewarmedSchemas } from './systemPrompt';
-import { createAgentTools } from './tools';
 import type { TraceBuffer } from './trace';
 
 // Remember keys that failed with auth/balance/network errors so follow-up clicks execute in <15ms locally
@@ -215,7 +216,11 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<string> 
     return finalOutput;
   };
 
-  if (!hasUsableKey) {
+  const serverProxyStatus = !hasUsableKey
+    ? await checkServerProxyStatus()
+    : { configured: false, provider: null };
+
+  if (!hasUsableKey && !serverProxyStatus.configured) {
     return executeLocalFallback();
   }
 
@@ -225,9 +230,54 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<string> 
     useStatisticalSketch
   );
 
-  // Native Google Gemini API path (for AIza... keys from Google AI Studio Free Tier)
-  // Bypasses @ai-sdk/deepseek OpenAI-compatibility issues and auto-falls back across Gemini Flash models
-  if (detectProviderFromApiKey(effectiveKey) === 'gemini') {
+  const isNativeGeminiKey =
+    hasUsableKey && detectProviderFromApiKey(effectiveKey) === 'gemini';
+  const useStatelessSqlTagLoop = isNativeGeminiKey || (!hasUsableKey && serverProxyStatus.configured);
+
+  // Unified Stateless <execute_sql> Loop for Native Google Gemini keys AND Zero-Key Vercel Edge Proxy (/api/chat)
+  if (useStatelessSqlTagLoop) {
+    const invokeStatelessModel = async (
+      sysPrompt: string,
+      convMessages: GeminiConversationMessage[]
+    ): Promise<{ text: string; modelUsed: string } | null> => {
+      if (isNativeGeminiKey) {
+        return generateGeminiNativeResponse({
+          apiKey: effectiveKey,
+          systemPrompt: sysPrompt,
+          messages: convMessages,
+          abortSignal,
+        });
+      }
+      const proxyRes = await generateServerProxyResponse({
+        systemPrompt: sysPrompt,
+        messages: convMessages,
+        abortSignal,
+      });
+      return proxyRes
+        ? { text: proxyRes.text, modelUsed: proxyRes.modelUsed }
+        : null;
+    };
+
+    const buildSchemaHintForSelfHeal = async (): Promise<string> => {
+      try {
+        const currentTbls = await listTables(session);
+        const hints: string[] = [];
+        for (const tbl of currentTbls) {
+          const desc = await session.conn.query(`DESCRIBE ${quoteIdent(tbl.tableName)};`);
+          const descRows = desc.toArray() as Array<{ column_name?: string; column_type?: string }>;
+          const cols = descRows
+            .map((r) => `"${r.column_name ?? ''}" (${r.column_type ?? ''})`)
+            .join(', ');
+          hints.push(`Table "${tbl.tableName}" columns: [${cols}]`);
+        }
+        return hints.length > 0
+          ? `\nSelf-Healing Hint — Rewrite using ONLY these exact double-quoted column names:\n${hints.join('\n')}`
+          : '';
+      } catch {
+        return '';
+      }
+    };
+
     const geminiSystemPrompt = `${systemPrompt}
 
 ADDITIONAL EXECUTION & TONE INSTRUCTIONS:
@@ -235,85 +285,134 @@ ADDITIONAL EXECUTION & TONE INSTRUCTIONS:
 - If the user asks a yes/no or readiness question (e.g., "apakah datanya siap pakai?"), answer directly in sentence 1 ("Belum siap pakai, karena..." if there are duplicates or missing values, or "Sudah siap pakai."), list the issues in 2-3 short bullet points, and ask if they want you to clean it right now (e.g., remove duplicates / fill missing values).
 - Whenever you need to query data OR modify/clean the table on the user's request (such as removing duplicates with \`CREATE OR REPLACE TABLE tbl AS SELECT DISTINCT * FROM tbl;\` or filling missing values with \`COALESCE\`), wrap the SQL inside <execute_sql>YOUR_VALID_SQL</execute_sql> at the top of your response.`;
 
-    const historyForGemini = messages
+    const historyForGemini: GeminiConversationMessage[] = messages
       .filter((m) => m.content.trim().length > 0)
       .map((m) => ({
         role: m.role,
         content: m.content,
       }));
 
-    const firstPass = await generateGeminiNativeResponse({
-      apiKey: effectiveKey,
-      systemPrompt: geminiSystemPrompt,
-      messages: historyForGemini,
-      abortSignal,
-    });
+    const firstPass = await invokeStatelessModel(
+      geminiSystemPrompt,
+      historyForGemini
+    );
 
     if (firstPass && firstPass.text.trim().length > 0) {
       let finalGeminiText = firstPass.text.trim();
-      const sqlBlocks: string[] = [];
-      const sqlTagRegex = /<execute_sql>([\s\S]*?)<\/execute_sql>/gi;
-      let sqlMatch: RegExpExecArray | null = sqlTagRegex.exec(finalGeminiText);
-      while (sqlMatch !== null) {
-        const extractedSql = (sqlMatch[1] ?? '').trim();
-        if (extractedSql.length > 0) {
-          sqlBlocks.push(extractedSql);
+      const extractSqlTags = (txt: string): string[] => {
+        const blocks: string[] = [];
+        const regex = /<execute_sql>([\s\S]*?)<\/execute_sql>/gi;
+        let m: RegExpExecArray | null = regex.exec(txt);
+        while (m !== null) {
+          const sql = (m[1] ?? '').trim();
+          if (sql.length > 0) blocks.push(sql);
+          m = regex.exec(txt);
         }
-        sqlMatch = sqlTagRegex.exec(finalGeminiText);
-      }
+        return blocks;
+      };
+
+      const sqlBlocks = extractSqlTags(finalGeminiText);
+      const useSelfHealing = ablationConfig?.selfHealingSQL ?? true;
 
       if (sqlBlocks.length > 0) {
         const sqlExecutionSummaries: string[] = [];
-        for (const sqlQuery of sqlBlocks) {
-          onEvent?.({
-            type: 'tool-start',
-            toolName: 'run_sql',
-            args: { sql: sqlQuery },
-          });
-          const startMs = performance.now();
-          try {
-            const sqlRes = await runSQL(session, sqlQuery);
-            const durationMs = Math.max(
-              1,
-              Math.round(performance.now() - startMs)
-            );
-            const summaryText = `Returned ${sqlRes.returnedRows} row(s) (${durationMs}ms)`;
-            const trace: ToolCallTrace = {
-              id: `trace_gemini_sql_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-              timestamp: new Date().toISOString(),
+        let hadSqlError = false;
+
+        const executeSqlBlockList = async (queries: string[]): Promise<void> => {
+          for (const sqlQuery of queries) {
+            onEvent?.({
+              type: 'tool-start',
               toolName: 'run_sql',
               args: { sql: sqlQuery },
-              resultSummary: summaryText,
-              durationMs,
-              isError: false,
-              rawResult: {
-                kind: 'run_sql',
-                result: sqlRes,
-                summary: summaryText,
-              },
-            };
-            turnTraces.push(trace);
-            traceBuffer?.push(trace);
-            onEvent?.({ type: 'tool-call', trace });
+            });
+            const startMs = performance.now();
+            try {
+              const sqlRes = await runSQL(session, sqlQuery);
+              const durationMs = Math.max(
+                1,
+                Math.round(performance.now() - startMs)
+              );
+              const summaryText = `Returned ${sqlRes.returnedRows} row(s) (${durationMs}ms)`;
+              const trace: ToolCallTrace = {
+                id: `trace_gemini_sql_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                timestamp: new Date().toISOString(),
+                toolName: 'run_sql',
+                args: { sql: sqlQuery },
+                resultSummary: summaryText,
+                durationMs,
+                isError: false,
+                rawResult: {
+                  kind: 'run_sql',
+                  result: sqlRes,
+                  summary: summaryText,
+                },
+              };
+              turnTraces.push(trace);
+              traceBuffer?.push(trace);
+              onEvent?.({ type: 'tool-call', trace });
 
-            sqlExecutionSummaries.push(
-              `SQL Executed:\n${sqlQuery}\nResult Rows (${sqlRes.returnedRows} of ${sqlRes.rowCount}):\n${JSON.stringify(sqlRes.rows.slice(0, 25), null, 2)}`
-            );
-          } catch (sqlErr: unknown) {
-            const errMsg =
-              sqlErr instanceof Error ? sqlErr.message : String(sqlErr);
-            sqlExecutionSummaries.push(
-              `SQL Error for "${sqlQuery}": ${errMsg}`
-            );
+              sqlExecutionSummaries.push(
+                `SQL Executed:\n${sqlQuery}\nResult Rows (${sqlRes.returnedRows} of ${sqlRes.rowCount}):\n${JSON.stringify(sqlRes.rows.slice(0, 25), null, 2)}`
+              );
+            } catch (sqlErr: unknown) {
+              hadSqlError = true;
+              const durationMs = Math.max(
+                1,
+                Math.round(performance.now() - startMs)
+              );
+              const errMsg =
+                sqlErr instanceof Error ? sqlErr.message : String(sqlErr);
+              const schemaHint = useSelfHealing
+                ? await buildSchemaHintForSelfHeal()
+                : '';
+              const errTrace: ToolCallTrace = {
+                id: `trace_sql_err_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                timestamp: new Date().toISOString(),
+                toolName: 'run_sql',
+                args: { sql: sqlQuery },
+                resultSummary: useSelfHealing
+                  ? `SQL Error (Self-Healing triggered): ${errMsg}`
+                  : `SQL Error: ${errMsg}`,
+                durationMs,
+                isError: true,
+                rawResult: {
+                  kind: 'error',
+                  error: `${errMsg}${schemaHint}`,
+                  summary: errMsg,
+                },
+              };
+              turnTraces.push(errTrace);
+              traceBuffer?.push(errTrace);
+              onEvent?.({ type: 'tool-call', trace: errTrace });
+
+              sqlExecutionSummaries.push(
+                `SQL Error for "${sqlQuery}": ${errMsg}${schemaHint}`
+              );
+            }
+          }
+        };
+
+        await executeSqlBlockList(sqlBlocks);
+
+        // Compiler-Guided Self-Healing SQL retry when a query failed and selfHealingSQL is enabled
+        if (hadSqlError && useSelfHealing) {
+          const healPass = await invokeStatelessModel(
+            `${geminiSystemPrompt}\n\nPREVIOUS SQL FAILED:\n${sqlExecutionSummaries.join('\n\n')}\n\nRewrite the corrected DuckDB SQL inside <execute_sql>...</execute_sql> now.`,
+            historyForGemini
+          );
+          if (healPass && healPass.text.trim().length > 0) {
+            const healedBlocks = extractSqlTags(healPass.text);
+            if (healedBlocks.length > 0) {
+              hadSqlError = false;
+              await executeSqlBlockList(healedBlocks);
+            }
           }
         }
 
-        const secondPass = await generateGeminiNativeResponse({
-          apiKey: effectiveKey,
-          systemPrompt: `${systemPrompt}\n\nQUERY RESULTS FOR THIS TURN:\n${sqlExecutionSummaries.join('\n\n')}\n\nAnswer directly, concisely, and in plain everyday language without mentioning "DuckDB" or internal engine jargon. Do NOT output <execute_sql> tags now. Only use a \`\`\`table ... \`\`\` block if showing multi-row data adds value.`,
-          messages: historyForGemini,
-          abortSignal,
-        });
+        const secondPass = await invokeStatelessModel(
+          `${systemPrompt}\n\nQUERY RESULTS FOR THIS TURN:\n${sqlExecutionSummaries.join('\n\n')}\n\nAnswer directly, concisely, and in plain everyday language without mentioning "DuckDB" or internal engine jargon. Do NOT output <execute_sql> tags now. Only use a \`\`\`table ... \`\`\` block if showing multi-row data adds value.`,
+          historyForGemini
+        );
 
         if (secondPass && secondPass.text.trim().length > 0) {
           finalGeminiText = secondPass.text
@@ -326,8 +425,6 @@ ADDITIONAL EXECUTION & TONE INSTRUCTIONS:
         }
       }
 
-      // If Gemini only emitted <execute_sql> tags and secondPass hit a rate limit (leaving finalGeminiText empty),
-      // immediately fall back to deterministic local synthesis so the response is never blank!
       if (!finalGeminiText || finalGeminiText.trim().length === 0) {
         return await executeLocalFallback();
       }
@@ -355,7 +452,7 @@ ADDITIONAL EXECUTION & TONE INSTRUCTIONS:
         preScorePercent: 100,
       });
 
-      // Closed-Loop Deterministic Faithfulness Verification & Auto-Repair (Novelty 2) for Native Gemini
+      // Closed-Loop Deterministic Faithfulness Verification & Auto-Repair (Novelty 2)
       const useClosedLoopFaithfulness =
         ablationConfig?.closedLoopFaithfulness ?? true;
       let faithfulnessAutoCorrected = false;
@@ -389,16 +486,11 @@ ADDITIONAL EXECUTION & TONE INSTRUCTIONS:
             initialReport,
             turnTraces
           );
-          const repairPass = await generateGeminiNativeResponse({
-            apiKey: effectiveKey,
-            systemPrompt: geminiSystemPrompt,
-            messages: [
-              ...historyForGemini,
-              { role: 'assistant', content: verifiedGeminiOutput },
-              { role: 'user', content: repairPrompt },
-            ],
-            abortSignal,
-          });
+          const repairPass = await invokeStatelessModel(geminiSystemPrompt, [
+            ...historyForGemini,
+            { role: 'assistant', content: verifiedGeminiOutput },
+            { role: 'user', content: repairPrompt },
+          ]);
 
           if (repairPass && repairPass.text.trim().length > 0) {
             const cleanedRepair = repairPass.text
@@ -437,7 +529,7 @@ ADDITIONAL EXECUTION & TONE INSTRUCTIONS:
       return verifiedGeminiOutput;
     }
 
-    // If firstPass returned null for a Gemini key (e.g., temporary rate limit), fall back directly to local synthesis
+    // If firstPass returned null (e.g., temporary rate limit), fall back directly to local synthesis
     return await executeLocalFallback();
   }
 
@@ -458,24 +550,30 @@ ADDITIONAL EXECUTION & TONE INSTRUCTIONS:
       content: m.content,
     }));
 
-  const tools = createAgentTools({
-    session,
-    ablationConfig,
-    traceBuffer,
-    onToolStart: (toolName: ToolName, args: ToolCallArgs) => {
-      onEvent?.({ type: 'tool-start', toolName, args });
-    },
-    onTrace: (trace: ToolCallTrace) => {
-      turnTraces.push(trace);
-      onEvent?.({ type: 'tool-call', trace });
-    },
-  });
-
   let accumulatedText = '';
   let streamFailed = false;
 
   try {
-    const model = getDeepSeekModel(apiKeyOverride, modelIdOverride);
+    const [{ stepCountIs, streamText }, { createAgentTools }, model] =
+      await Promise.all([
+        import('ai'),
+        import('./tools'),
+        getDeepSeekModel(apiKeyOverride, modelIdOverride),
+      ]);
+
+    const tools = createAgentTools({
+      session,
+      ablationConfig,
+      traceBuffer,
+      onToolStart: (toolName: ToolName, args: ToolCallArgs) => {
+        onEvent?.({ type: 'tool-start', toolName, args });
+      },
+      onTrace: (trace: ToolCallTrace) => {
+        turnTraces.push(trace);
+        onEvent?.({ type: 'tool-call', trace });
+      },
+    });
+
     const result = streamText({
       model,
       system: systemPrompt,

@@ -62,6 +62,56 @@ export function normalizeScalarValue(value: unknown): ScalarValue {
   return String(value);
 }
 
+export function formatTemporalScalar(
+  rawVal: unknown,
+  temporalKind: 'date' | 'timestamp'
+): ScalarValue {
+  if (rawVal === null || rawVal === undefined) {
+    return null;
+  }
+  if (rawVal instanceof Date) {
+    if (Number.isNaN(rawVal.getTime())) {
+      return String(rawVal);
+    }
+    return temporalKind === 'date'
+      ? rawVal.toISOString().slice(0, 10)
+      : rawVal.toISOString().replace('T', ' ').slice(0, 19);
+  }
+  if (typeof rawVal === 'string') {
+    const trimmed = rawVal.trim();
+    if (/^-?\d{10,17}$/.test(trimmed)) {
+      const parsedNum = Number(trimmed);
+      if (Number.isFinite(parsedNum)) {
+        const epochMs =
+          Math.abs(parsedNum) > 1e14 ? Math.round(parsedNum / 1000) : parsedNum;
+        const d = new Date(epochMs);
+        if (!Number.isNaN(d.getTime())) {
+          return temporalKind === 'date'
+            ? d.toISOString().slice(0, 10)
+            : d.toISOString().replace('T', ' ').slice(0, 19);
+        }
+      }
+    }
+    return trimmed;
+  }
+  const numVal = typeof rawVal === 'bigint' ? Number(rawVal) : rawVal;
+  if (typeof numVal === 'number' && Number.isFinite(numVal)) {
+    const epochMs =
+      Math.abs(numVal) > 1e14
+        ? Math.round(numVal / 1000)
+        : Math.abs(numVal) > 0 && Math.abs(numVal) < 200_000 && Number.isInteger(numVal)
+          ? numVal * 86_400_000
+          : numVal;
+    const d = new Date(epochMs);
+    if (!Number.isNaN(d.getTime())) {
+      return temporalKind === 'date'
+        ? d.toISOString().slice(0, 10)
+        : d.toISOString().replace('T', ' ').slice(0, 19);
+    }
+  }
+  return normalizeScalarValue(rawVal);
+}
+
 export function extractArrowRowsNormalized(
   arrowResult: {
     toArray(): unknown[];
@@ -72,10 +122,13 @@ export function extractArrowRowsNormalized(
   const temporalKindByCol = new Map<string, 'date' | 'timestamp'>();
   const fields = arrowResult.schema?.fields ?? [];
   for (const field of fields) {
+    const typeObj = field.type as { typeId?: number } | null | undefined;
+    const typeId = typeObj?.typeId;
     const typeStr = String(field.type ?? '');
-    if (/^Date\b/i.test(typeStr)) {
+    // Apache Arrow Type.Date === 8 ('Date32<DAY>' / 'Date64<MILLISECOND>'), Type.Timestamp === 10
+    if (typeId === 8 || /^Date(?:32|64|\b|<|_)/i.test(typeStr)) {
       temporalKindByCol.set(field.name, 'date');
-    } else if (/^Timestamp\b/i.test(typeStr)) {
+    } else if (typeId === 10 || /^Timestamp/i.test(typeStr)) {
       temporalKindByCol.set(field.name, 'timestamp');
     }
   }
@@ -90,25 +143,8 @@ export function extractArrowRowsNormalized(
       const rawVal = record[key];
       const temporalKind = temporalKindByCol.get(key);
       if (temporalKind && rawVal !== null && rawVal !== undefined) {
-        if (rawVal instanceof Date) {
-          plain[key] =
-            temporalKind === 'date'
-              ? rawVal.toISOString().slice(0, 10)
-              : rawVal.toISOString().replace('T', ' ').slice(0, 19);
-          continue;
-        }
-        const numVal = typeof rawVal === 'bigint' ? Number(rawVal) : rawVal;
-        if (typeof numVal === 'number' && Number.isFinite(numVal)) {
-          const epochMs = Math.abs(numVal) > 1e14 ? Math.round(numVal / 1000) : numVal;
-          const d = new Date(epochMs);
-          if (!Number.isNaN(d.getTime())) {
-            plain[key] =
-              temporalKind === 'date'
-                ? d.toISOString().slice(0, 10)
-                : d.toISOString().replace('T', ' ').slice(0, 19);
-            continue;
-          }
-        }
+        plain[key] = formatTemporalScalar(rawVal, temporalKind);
+        continue;
       }
       plain[key] = normalizeScalarValue(rawVal);
     }

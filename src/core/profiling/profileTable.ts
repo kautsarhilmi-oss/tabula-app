@@ -1,6 +1,6 @@
 import { DEFAULT_SAMPLE_ROWS } from '../constants';
 import { quoteIdent } from '../duckdb/ingestCSV';
-import { normalizeScalarValue } from '../duckdb/runSQL';
+import { formatTemporalScalar, normalizeScalarValue } from '../duckdb/runSQL';
 import type {
   CategoryDistributionItem,
   ColumnProfile,
@@ -285,12 +285,18 @@ export async function profileTable(
       min: col.isNum
         ? roundTo(batchStatsRow[`min_${i}`], 4)
         : col.isTemp
-          ? normalizeScalarValue(batchStatsRow[`min_${i}`] ?? null)
+          ? formatTemporalScalar(
+              batchStatsRow[`min_${i}`] ?? null,
+              col.type.toUpperCase().includes('TIMESTAMP') ? 'timestamp' : 'date'
+            )
           : null,
       max: col.isNum
         ? roundTo(batchStatsRow[`max_${i}`], 4)
         : col.isTemp
-          ? normalizeScalarValue(batchStatsRow[`max_${i}`] ?? null)
+          ? formatTemporalScalar(
+              batchStatsRow[`max_${i}`] ?? null,
+              col.type.toUpperCase().includes('TIMESTAMP') ? 'timestamp' : 'date'
+            )
           : null,
       skewness: skewnessVal,
       iqr: iqrVal,

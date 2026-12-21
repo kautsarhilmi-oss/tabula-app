@@ -3,6 +3,7 @@ import { clearProfileCache } from '../profiling/profileTable';
 import type { DuckDBSession } from '../types';
 import { getBackupTableName, hasTableCleanBackup } from './cleanTable';
 import { quoteIdent } from './ingestCSV';
+import { extractArrowRowsNormalized } from './runSQL';
 
 export interface DerivedColumnSpec {
   name: string;
@@ -137,13 +138,7 @@ export async function addDerivedColumns(
 
   const touched = [...addedColumns, ...replacedColumns].map((c) => quoteIdent(c)).join(', ');
   const sampleRes = await session.conn.query(`SELECT ${touched} FROM ${qTable} LIMIT 5;`);
-  const sampleRows = (sampleRes.toArray() as Array<Record<string, unknown>>).map((r) => {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(r)) {
-      out[k] = typeof v === 'bigint' ? Number(v) : v;
-    }
-    return out;
-  });
+  const { rows: sampleRows } = extractArrowRowsNormalized(sampleRes);
 
   return {
     ok: true,

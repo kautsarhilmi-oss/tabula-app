@@ -1,7 +1,8 @@
-const CACHE_NAME = 'tabula-shell-v2';
+const CACHE_NAME = 'tabula-shell-v3';
 const APP_SHELL = ['/', '/index.html', '/favicon.svg', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
+  self.skipWaiting();
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)));
 });
 

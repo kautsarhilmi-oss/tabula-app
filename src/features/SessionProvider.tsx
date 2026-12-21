@@ -648,7 +648,7 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
           const arrowRes = await dbSession.conn.query(
             `SELECT * FROM ${quoteIdent(tableToExport)};`
           );
-          const rows = arrowRes.toArray() as Array<Record<string, unknown>>;
+          const { rows } = extractArrowRowsNormalized(arrowRes);
           const firstRow = rows[0];
           const headers = firstRow ? Object.keys(firstRow) : [];
           const escapeCell = (val: unknown): string => {

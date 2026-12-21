@@ -51,7 +51,7 @@ export function TraceEntry({ trace, index }: TraceEntryProps): React.ReactElemen
               backgroundColor: trace.isError
                 ? 'var(--badge-red-bg)'
                 : isSql
-                  ? '#eff6ff'
+                  ? 'var(--badge-blue-bg)'
                   : 'var(--bg-subtle)',
               color: trace.isError ? 'var(--badge-red-text)' : isSql ? 'var(--badge-blue-text)' : 'var(--text-secondary)',
               fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
