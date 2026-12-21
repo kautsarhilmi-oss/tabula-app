@@ -1,0 +1,625 @@
+{
+  "executedAt": "2026-12-21T10:01:15.289Z",
+  "environment": {
+    "node": "v26.13.1",
+    "platform": "darwin",
+    "arch": "arm64",
+    "cpu": "Apple M1",
+    "totalMemGB": 8
+  },
+  "scalability": [
+    {
+      "rows": 1250,
+      "rawBytes": 172248,
+      "rawMB": 0.16,
+      "sketchBytes": 1493,
+      "prrPercent": 99.1332,
+      "importMs": 299.34,
+      "vectorizedSketchMs": 2.3,
+      "multiDimGroupByMs": 2.85,
+      "rssMB": 395
+    },
+    {
+      "rows": 10000,
+      "rawBytes": 1376514,
+      "rawMB": 1.31,
+      "sketchBytes": 1493,
+      "prrPercent": 99.8915,
+      "importMs": 126.54,
+      "vectorizedSketchMs": 3.52,
+      "multiDimGroupByMs": 6.18,
+      "rssMB": 394
+    },
+    {
+      "rows": 100000,
+      "rawBytes": 13850750,
+      "rawMB": 13.21,
+      "sketchBytes": 1493,
+      "prrPercent": 99.9892,
+      "importMs": 687.68,
+      "vectorizedSketchMs": 11.2,
+      "multiDimGroupByMs": 32.45,
+      "rssMB": 461
+    },
+    {
+      "rows": 250000,
+      "rawBytes": 34770310,
+      "rawMB": 33.16,
+      "sketchBytes": 1493,
+      "prrPercent": 99.9957,
+      "importMs": 1642.86,
+      "vectorizedSketchMs": 23.6,
+      "multiDimGroupByMs": 70.94,
+      "rssMB": 582
+    },
+    {
+      "rows": 500000,
+      "rawBytes": 69677910,
+      "rawMB": 66.45,
+      "sketchBytes": 1493,
+      "prrPercent": 99.9979,
+      "importMs": 3190.78,
+      "vectorizedSketchMs": 42.91,
+      "multiDimGroupByMs": 135.46,
+      "rssMB": 863
+    }
+  ],
+  "datasetProfile": {
+    "fileName": "DATASET_UJI_LENGKAP_TESIS.csv",
+    "rawBytes": 173497,
+    "sketchBytes": 1493,
+    "prrPercent": 99.139,
+    "totalRows": 1250,
+    "uniqueRows": 1200,
+    "duplicateRows": 50,
+    "columnCount": 14,
+    "csvImportMs": 369.89,
+    "vectorizedSketchMs": 62.9,
+    "churnDistribution": [
+      {
+        "churn_status": "Retained_Loyal",
+        "cnt": 780,
+        "pct": 62.4
+      },
+      {
+        "churn_status": "Churn_High_Risk",
+        "cnt": 470,
+        "pct": 37.6
+      }
+    ],
+    "segmentDistribution": [
+      {
+        "segment_tier": "SME_Bisnis",
+        "cnt": 512,
+        "pct": 40.96
+      },
+      {
+        "segment_tier": "Enterprise",
+        "cnt": 400,
+        "pct": 32
+      },
+      {
+        "segment_tier": "Retail",
+        "cnt": 338,
+        "pct": 27.04
+      }
+    ],
+    "columns": [
+      {
+        "name": "customer_id",
+        "type": "VARCHAR",
+        "nullCount": 0,
+        "distinctCount": 1200,
+        "uniquenessRatio": 0.96,
+        "isPiiProtected": true,
+        "piiReason": "High-Cardinality Quasi-Identifier (>0.85)",
+        "mean": null,
+        "median": null,
+        "stdDev": null,
+        "q25": null,
+        "q75": null,
+        "iqr": null,
+        "skewness": null,
+        "min": null,
+        "max": null
+      },
+      {
+        "name": "transaction_date",
+        "type": "DATE",
+        "nullCount": 0,
+        "distinctCount": 365,
+        "uniquenessRatio": 0.292,
+        "isPiiProtected": false,
+        "piiReason": "Non-PII",
+        "mean": null,
+        "median": null,
+        "stdDev": null,
+        "q25": null,
+        "q75": null,
+        "iqr": null,
+        "skewness": null,
+        "min": null,
+        "max": null
+      },
+      {
+        "name": "email",
+        "type": "VARCHAR",
+        "nullCount": 0,
+        "distinctCount": 1200,
+        "uniquenessRatio": 0.96,
+        "isPiiProtected": true,
+        "piiReason": "Lexical PII Match",
+        "mean": null,
+        "median": null,
+        "stdDev": null,
+        "q25": null,
+        "q75": null,
+        "iqr": null,
+        "skewness": null,
+        "min": null,
+        "max": null
+      },
+      {
+        "name": "churn_status",
+        "type": "VARCHAR",
+        "nullCount": 0,
+        "distinctCount": 2,
+        "uniquenessRatio": 0.0016,
+        "isPiiProtected": false,
+        "piiReason": "Non-PII",
+        "mean": null,
+        "median": null,
+        "stdDev": null,
+        "q25": null,
+        "q75": null,
+        "iqr": null,
+        "skewness": null,
+        "min": null,
+        "max": null
+      },
+      {
+        "name": "segment_tier",
+        "type": "VARCHAR",
+        "nullCount": 0,
+        "distinctCount": 3,
+        "uniquenessRatio": 0.0024,
+        "isPiiProtected": false,
+        "piiReason": "Non-PII",
+        "mean": null,
+        "median": null,
+        "stdDev": null,
+        "q25": null,
+        "q75": null,
+        "iqr": null,
+        "skewness": null,
+        "min": null,
+        "max": null
+      },
+      {
+        "name": "region",
+        "type": "VARCHAR",
+        "nullCount": 0,
+        "distinctCount": 4,
+        "uniquenessRatio": 0.0032,
+        "isPiiProtected": false,
+        "piiReason": "Non-PII",
+        "mean": null,
+        "median": null,
+        "stdDev": null,
+        "q25": null,
+        "q75": null,
+        "iqr": null,
+        "skewness": null,
+        "min": null,
+        "max": null
+      },
+      {
+        "name": "service_channel",
+        "type": "VARCHAR",
+        "nullCount": 0,
+        "distinctCount": 3,
+        "uniquenessRatio": 0.0024,
+        "isPiiProtected": false,
+        "piiReason": "Non-PII",
+        "mean": null,
+        "median": null,
+        "stdDev": null,
+        "q25": null,
+        "q75": null,
+        "iqr": null,
+        "skewness": null,
+        "min": null,
+        "max": null
+      },
+      {
+        "name": "satisfaction_score",
+        "type": "DOUBLE",
+        "nullCount": 0,
+        "distinctCount": 598,
+        "uniquenessRatio": 0.4784,
+        "isPiiProtected": false,
+        "piiReason": "Non-PII",
+        "mean": 6.46,
+        "median": 6.87,
+        "stdDev": 2.087,
+        "q25": 4.813,
+        "q75": 8.108,
+        "iqr": 3.295,
+        "skewness": -0.457,
+        "min": 1,
+        "max": 10
+      },
+      {
+        "name": "response_delay_minutes",
+        "type": "DOUBLE",
+        "nullCount": 43,
+        "distinctCount": 500,
+        "uniquenessRatio": 0.4,
+        "isPiiProtected": false,
+        "piiReason": "Non-PII",
+        "mean": 74.338,
+        "median": 27.6,
+        "stdDev": 172.333,
+        "q25": 15.55,
+        "q75": 40.75,
+        "iqr": 25.2,
+        "skewness": 3.664,
+        "min": 2.7,
+        "max": 936.4
+      },
+      {
+        "name": "support_tickets_count",
+        "type": "BIGINT",
+        "nullCount": 0,
+        "distinctCount": 18,
+        "uniquenessRatio": 0.0144,
+        "isPiiProtected": false,
+        "piiReason": "Non-PII",
+        "mean": 5.306,
+        "median": 4,
+        "stdDev": 4.09,
+        "q25": 2,
+        "q75": 9,
+        "iqr": 7,
+        "skewness": 0.725,
+        "min": 0,
+        "max": 18
+      },
+      {
+        "name": "monthly_spend_usd",
+        "type": "DOUBLE",
+        "nullCount": 22,
+        "distinctCount": 1172,
+        "uniquenessRatio": 0.9376,
+        "isPiiProtected": false,
+        "piiReason": "Non-PII",
+        "mean": 1080.881,
+        "median": 764.39,
+        "stdDev": 1150.816,
+        "q25": 284.1,
+        "q75": 1601.435,
+        "iqr": 1317.335,
+        "skewness": 3.816,
+        "min": 91.81,
+        "max": 9955.01
+      },
+      {
+        "name": "tenure_months",
+        "type": "BIGINT",
+        "nullCount": 15,
+        "distinctCount": 86,
+        "uniquenessRatio": 0.0688,
+        "isPiiProtected": false,
+        "piiReason": "Non-PII",
+        "mean": 31.728,
+        "median": 30,
+        "stdDev": 19.21,
+        "q25": 16,
+        "q75": 47,
+        "iqr": 31,
+        "skewness": 0.437,
+        "min": 1,
+        "max": 104
+      },
+      {
+        "name": "risk_score",
+        "type": "DOUBLE",
+        "nullCount": 0,
+        "distinctCount": 1015,
+        "uniquenessRatio": 0.812,
+        "isPiiProtected": false,
+        "piiReason": "Non-PII",
+        "mean": 0.392,
+        "median": 0.208,
+        "stdDev": 0.342,
+        "q25": 0.112,
+        "q75": 0.77,
+        "iqr": 0.658,
+        "skewness": 0.52,
+        "min": 0.01,
+        "max": 0.99
+      },
+      {
+        "name": "random_noise_index",
+        "type": "DOUBLE",
+        "nullCount": 0,
+        "distinctCount": 1025,
+        "uniquenessRatio": 0.82,
+        "isPiiProtected": false,
+        "piiReason": "Non-PII",
+        "mean": 49.876,
+        "median": 49.685,
+        "stdDev": 10.58,
+        "q25": 42.703,
+        "q75": 57.025,
+        "iqr": 14.322,
+        "skewness": 0.002,
+        "min": 13.88,
+        "max": 80.75
+      }
+    ]
+  },
+  "qualityAndCleaning": {
+    "totalCells": 17500,
+    "totalNulls": 80,
+    "nullPct": 0.457,
+    "duplicateRows": 50,
+    "duplicatePct": 4,
+    "outliers": [
+      {
+        "column": "satisfaction_score",
+        "lowerFence": -0.13,
+        "upperFence": 13.05,
+        "outlierCount": 0,
+        "outlierPct": 0
+      },
+      {
+        "column": "response_delay_minutes",
+        "lowerFence": -22.25,
+        "upperFence": 78.55,
+        "outlierCount": 90,
+        "outlierPct": 7.2
+      },
+      {
+        "column": "support_tickets_count",
+        "lowerFence": -8.5,
+        "upperFence": 19.5,
+        "outlierCount": 0,
+        "outlierPct": 0
+      },
+      {
+        "column": "monthly_spend_usd",
+        "lowerFence": -1691.903,
+        "upperFence": 3577.438,
+        "outlierCount": 25,
+        "outlierPct": 2
+      },
+      {
+        "column": "tenure_months",
+        "lowerFence": -30.5,
+        "upperFence": 93.5,
+        "outlierCount": 1,
+        "outlierPct": 0.08
+      },
+      {
+        "column": "risk_score",
+        "lowerFence": -0.875,
+        "upperFence": 1.757,
+        "outlierCount": 0,
+        "outlierPct": 0
+      },
+      {
+        "column": "random_noise_index",
+        "lowerFence": 21.22,
+        "upperFence": 78.508,
+        "outlierCount": 9,
+        "outlierPct": 0.72
+      }
+    ]
+  },
+  "correlations": {
+    "durationMs": 39.05,
+    "topPairs": [
+      {
+        "featureA": "support_tickets_count",
+        "featureB": "risk_score",
+        "pearsonR": 0.9232,
+        "sampleSize": 1250
+      },
+      {
+        "featureA": "satisfaction_score",
+        "featureB": "risk_score",
+        "pearsonR": -0.876,
+        "sampleSize": 1250
+      },
+      {
+        "featureA": "satisfaction_score",
+        "featureB": "support_tickets_count",
+        "pearsonR": -0.7064,
+        "sampleSize": 1250
+      },
+      {
+        "featureA": "tenure_months",
+        "featureB": "risk_score",
+        "pearsonR": -0.6781,
+        "sampleSize": 1235
+      },
+      {
+        "featureA": "support_tickets_count",
+        "featureB": "tenure_months",
+        "pearsonR": -0.6,
+        "sampleSize": 1235
+      },
+      {
+        "featureA": "satisfaction_score",
+        "featureB": "tenure_months",
+        "pearsonR": 0.5851,
+        "sampleSize": 1235
+      },
+      {
+        "featureA": "response_delay_minutes",
+        "featureB": "risk_score",
+        "pearsonR": 0.3666,
+        "sampleSize": 1207
+      },
+      {
+        "featureA": "response_delay_minutes",
+        "featureB": "support_tickets_count",
+        "pearsonR": 0.3041,
+        "sampleSize": 1207
+      },
+      {
+        "featureA": "response_delay_minutes",
+        "featureB": "tenure_months",
+        "pearsonR": -0.2892,
+        "sampleSize": 1192
+      },
+      {
+        "featureA": "satisfaction_score",
+        "featureB": "response_delay_minutes",
+        "pearsonR": -0.2831,
+        "sampleSize": 1207
+      }
+    ]
+  },
+  "hypothesisTests": {
+    "durationMs": 32.54,
+    "results": [
+      {
+        "feature": "satisfaction_score",
+        "groupA": "Retained_Loyal",
+        "groupB": "Churn_High_Risk",
+        "nA": 780,
+        "nB": 470,
+        "meanA": 7.789,
+        "meanB": 4.254,
+        "medianA": 7.8,
+        "medianB": 4.255,
+        "welchT": 48.414,
+        "df": 845.4,
+        "pValue": 1e-16,
+        "cohensD": 2.965,
+        "absD": 2.965,
+        "qValueBH": 1.4e-16,
+        "significantFDR05": true
+      },
+      {
+        "feature": "response_delay_minutes",
+        "groupA": "Retained_Loyal",
+        "groupB": "Churn_High_Risk",
+        "nA": 780,
+        "nB": 427,
+        "meanA": 22.836,
+        "meanB": 168.417,
+        "medianA": 18,
+        "medianB": 38.7,
+        "welchT": -11.36,
+        "df": 427.1,
+        "pValue": 1e-16,
+        "cohensD": -0.923,
+        "absD": 0.923,
+        "qValueBH": 1.4e-16,
+        "significantFDR05": true
+      },
+      {
+        "feature": "support_tickets_count",
+        "groupA": "Retained_Loyal",
+        "groupB": "Churn_High_Risk",
+        "nA": 780,
+        "nB": 470,
+        "meanA": 2.604,
+        "meanB": 9.791,
+        "medianA": 3,
+        "medianB": 10,
+        "welchT": -50.467,
+        "df": 653.6,
+        "pValue": 1e-16,
+        "cohensD": -3.35,
+        "absD": 3.35,
+        "qValueBH": 1.4e-16,
+        "significantFDR05": true
+      },
+      {
+        "feature": "tenure_months",
+        "groupA": "Retained_Loyal",
+        "groupB": "Churn_High_Risk",
+        "nA": 780,
+        "nB": 455,
+        "meanA": 42.04,
+        "meanB": 14.051,
+        "medianA": 41,
+        "medianB": 14,
+        "welchT": 41.268,
+        "df": 1181,
+        "pValue": 1e-16,
+        "cohensD": 2.048,
+        "absD": 2.048,
+        "qValueBH": 1.4e-16,
+        "significantFDR05": true
+      },
+      {
+        "feature": "risk_score",
+        "groupA": "Retained_Loyal",
+        "groupB": "Churn_High_Risk",
+        "nA": 780,
+        "nB": 470,
+        "meanA": 0.137,
+        "meanB": 0.817,
+        "medianA": 0.134,
+        "medianB": 0.817,
+        "welchT": -117.311,
+        "df": 780.9,
+        "pValue": 1e-16,
+        "cohensD": -7.36,
+        "absD": 7.36,
+        "qValueBH": 1.4e-16,
+        "significantFDR05": true
+      },
+      {
+        "feature": "monthly_spend_usd",
+        "groupA": "Retained_Loyal",
+        "groupB": "Churn_High_Risk",
+        "nA": 780,
+        "nB": 448,
+        "meanA": 1166.008,
+        "meanB": 932.67,
+        "medianA": 899.395,
+        "medianB": 290.045,
+        "welchT": 2.829,
+        "df": 535.9,
+        "pValue": 0.004668,
+        "cohensD": 0.204,
+        "absD": 0.204,
+        "qValueBH": 0.005446,
+        "significantFDR05": true
+      },
+      {
+        "feature": "random_noise_index",
+        "groupA": "Retained_Loyal",
+        "groupB": "Churn_High_Risk",
+        "nA": 780,
+        "nB": 470,
+        "meanA": 49.722,
+        "meanB": 50.131,
+        "medianA": 49.24,
+        "medianB": 50.18,
+        "welchT": -0.666,
+        "df": 1005,
+        "pValue": 0.5053,
+        "cohensD": -0.039,
+        "absD": 0.039,
+        "qValueBH": 0.5053,
+        "significantFDR05": false
+      }
+    ]
+  },
+  "forecasting": {
+    "durationMs": 13.64,
+    "summary": {
+      "periods": 12,
+      "slope": -13.8641,
+      "intercept": 1195.343,
+      "r2": 0.015
+    }
+  }
+}
