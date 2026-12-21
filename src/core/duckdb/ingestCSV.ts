@@ -40,9 +40,26 @@ export async function ingestCSV(
 
   try {
     const escapedVirtualFile = virtualFileName.replace(/'/g, "''");
-    const delimiter = /\.tsv$/i.test(file.name) ? "'\\t'" : 'auto';
-    const createSql = `CREATE OR REPLACE TABLE ${quoteIdent(tableName)} AS SELECT * FROM read_csv_auto('${escapedVirtualFile}', header=true, delim=${delimiter}, sample_size=-1);`;
+    const delimClause = /\.tsv$/i.test(file.name) ? ", delim='\\t'" : '';
+    const createSql = `CREATE OR REPLACE TABLE ${quoteIdent(tableName)} AS SELECT * FROM read_csv_auto('${escapedVirtualFile}', header=true${delimClause}, sample_size=-1);`;
     await session.conn.query(createSql);
+
+    // Safety fallback: if a CSV had unusual quoting/BOM that caused auto-detect to keep
+    // all comma- or semicolon-separated headers inside a single VARCHAR column, re-ingest
+    // with the explicit delimiter detected from the single header name.
+    const descResult = await session.conn.query(`DESCRIBE ${quoteIdent(tableName)};`);
+    const descRows = descResult.toArray() as Array<{ column_name?: string }>;
+    if (descRows.length === 1 && typeof descRows[0]?.column_name === 'string') {
+      const onlyHeader = descRows[0].column_name;
+      const commaCount = (onlyHeader.match(/,/g) ?? []).length;
+      const semiCount = (onlyHeader.match(/;/g) ?? []).length;
+      if (commaCount >= 2 || semiCount >= 2) {
+        const fallbackDelim = semiCount > commaCount ? ';' : ',';
+        await session.conn.query(
+          `CREATE OR REPLACE TABLE ${quoteIdent(tableName)} AS SELECT * FROM read_csv('${escapedVirtualFile}', header=true, delim='${fallbackDelim}', auto_detect=true, sample_size=-1);`
+        );
+      }
+    }
 
     const countResult = await session.conn.query(
       `SELECT COUNT(*)::INTEGER AS cnt FROM ${quoteIdent(tableName)};`
