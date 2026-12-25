@@ -51,16 +51,26 @@ function getRamStore(): InMemoryRamSingleton {
 
 const MAX_PERSISTED_FILE_BYTES = 50 * 1024 * 1024;
 
-export function rememberUploadedFileInMemory(file: File, handle?: FileSystemFileHandle): void {
+export function rememberUploadedFileInMemory(
+  file: File,
+  handle?: FileSystemFileHandle,
+  replaceExisting = false
+): void {
   const store = getRamStore();
-  store.inMemoryFiles = [
-    ...store.inMemoryFiles.filter((f) => f.name !== file.name),
-    file,
-  ];
-  store.filesByName.set(file.name, file);
+  if (replaceExisting) {
+    store.inMemoryFiles = [file];
+    store.filesByName.clear();
+    store.filesByName.set(file.name, file);
+  } else {
+    store.inMemoryFiles = [
+      ...store.inMemoryFiles.filter((f) => f.name !== file.name),
+      file,
+    ];
+    store.filesByName.set(file.name, file);
+  }
   if (handle) rememberUploadedFileHandle(handle);
   if (file.size <= MAX_PERSISTED_FILE_BYTES) {
-    rememberUploadedFileBlob(file);
+    rememberUploadedFileBlob(file, replaceExisting);
   }
 }
 
@@ -68,10 +78,42 @@ export function getRememberedFilesInMemory(): File[] {
   return [...getRamStore().inMemoryFiles];
 }
 
-export function clearRememberedFilesInMemory(): void {
+export function clearInMemoryFilesOnly(): void {
   const store = getRamStore();
   store.inMemoryFiles = [];
   store.filesByName.clear();
+}
+
+export async function getPersistedSessionFileNames(): Promise<string[]> {
+  if (typeof window === 'undefined' || typeof indexedDB === 'undefined') return [];
+  try {
+    const db = await openSessionIdb();
+    const names = new Set<string>();
+    if (db.objectStoreNames.contains('files')) {
+      const tx = db.transaction('files', 'readonly');
+      const keys = (await requestResult(tx.objectStore('files').getAllKeys())) as IDBValidKey[];
+      await transactionDone(tx);
+      for (const k of keys) {
+        if (typeof k === 'string' && k) names.add(k);
+      }
+    }
+    if (db.objectStoreNames.contains('handles')) {
+      const tx = db.transaction('handles', 'readonly');
+      const keys = (await requestResult(tx.objectStore('handles').getAllKeys())) as IDBValidKey[];
+      await transactionDone(tx);
+      for (const k of keys) {
+        if (typeof k === 'string' && k) names.add(k);
+      }
+    }
+    db.close();
+    return [...names];
+  } catch {
+    return [];
+  }
+}
+
+export function clearRememberedFilesInMemory(): void {
+  clearInMemoryFilesOnly();
   if (typeof indexedDB === 'undefined') return;
   try {
     void (async () => {
@@ -91,14 +133,24 @@ export function clearRememberedFilesInMemory(): void {
   } catch { /* IndexedDB is optional */ }
 }
 
-export function rememberUploadedFileBlob(file: File): void {
+export function rememberUploadedFileBlob(file: File, replaceExisting = false): void {
   if (typeof window === 'undefined' || typeof indexedDB === 'undefined') return;
   try {
     void (async () => {
       const buffer = await file.arrayBuffer();
       const db = await openSessionIdb();
-      const transaction = db.transaction('files', 'readwrite');
-      transaction.objectStore('files').put(
+      const storeNames = replaceExisting && db.objectStoreNames.contains('handles')
+        ? ['files', 'handles']
+        : ['files'];
+      const transaction = db.transaction(storeNames, 'readwrite');
+      const filesStore = transaction.objectStore('files');
+      if (replaceExisting) {
+        filesStore.clear();
+        if (storeNames.includes('handles')) {
+          transaction.objectStore('handles').clear();
+        }
+      }
+      filesStore.put(
         {
           name: file.name,
           type: file.type || 'application/octet-stream',

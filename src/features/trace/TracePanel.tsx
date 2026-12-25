@@ -86,7 +86,6 @@ export function TracePanel({
     ablationConfig,
     setAblationConfig,
     runAutomatedBenchmarkSuite,
-    runDefenseDemoTour,
     abortGeneration,
     exportBenchmarkCsv,
     exportTraceJson,
@@ -188,53 +187,30 @@ export function TracePanel({
                 Hentikan Uji ({benchmarkProgressLabel ?? 'Berjalan...'})
               </button>
             ) : (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose?.();
-                    void runDefenseDemoTour();
-                  }}
-                  disabled={isStreaming}
-                  style={{
-                    padding: '6px 12px',
-                    borderRadius: '6px',
-                    border: '1px solid #0d9488',
-                    backgroundColor: '#0d9488',
-                    color: '#ffffff',
-                    fontSize: '12px',
-                    fontWeight: 600,
-                    cursor: isStreaming ? 'not-allowed' : 'pointer',
-                  }}
-                  title="Muat dataset otomatis (bila kosong) dan jalankan 3 skenario inti: Audit Kualitas, Uji Hipotesis Welch t-test, dan Korelasi Eksekutif"
-                >
-                  Demo Sidang (3 Skenario)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void runAutomatedBenchmarkSuite();
-                  }}
-                  disabled={!canRunBenchmark}
-                  style={{
-                    padding: '6px 12px',
-                    borderRadius: '6px',
-                    border: 'none',
-                    backgroundColor: canRunBenchmark ? '#2563eb' : 'var(--bg-subtle)',
-                    color: canRunBenchmark ? '#ffffff' : 'var(--text-muted)',
-                    fontSize: '12px',
-                    fontWeight: 600,
-                    cursor: canRunBenchmark ? 'pointer' : 'not-allowed',
-                  }}
-                  title={
-                    tables.length === 0
-                      ? 'Unggah berkas CSV/Excel terlebih dahulu'
-                      : 'Jalankan 5 pengujian analisis standar secara otomatis'
-                  }
-                >
-                  Jalankan Uji 5 Analisis Standar
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={() => {
+                  void runAutomatedBenchmarkSuite();
+                }}
+                disabled={!canRunBenchmark}
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: '6px',
+                  border: 'none',
+                  backgroundColor: canRunBenchmark ? '#2563eb' : 'var(--bg-subtle)',
+                  color: canRunBenchmark ? '#ffffff' : 'var(--text-muted)',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  cursor: canRunBenchmark ? 'pointer' : 'not-allowed',
+                }}
+                title={
+                  tables.length === 0
+                    ? 'Unggah berkas CSV/Excel terlebih dahulu'
+                    : 'Jalankan 5 pengujian analisis standar secara otomatis'
+                }
+              >
+                Jalankan Uji 5 Analisis Standar
+              </button>
             )}
 
             <button

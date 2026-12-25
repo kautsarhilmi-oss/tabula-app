@@ -2,13 +2,21 @@ import { clearQualityAuditCache } from '../profiling/auditQuality';
 import { clearProfileCache } from '../profiling/profileTable';
 import type { DuckDBSession } from '../types';
 import {
+  clearInMemoryFilesOnly,
   clearRememberedFilesInMemory,
   clearSingletonReference,
 } from './initDuckDB';
 
-export async function closeDuckDB(session: DuckDBSession | null): Promise<void> {
+export async function closeDuckDB(
+  session: DuckDBSession | null,
+  options?: { preserveSavedFiles?: boolean }
+): Promise<void> {
   clearSingletonReference();
-  clearRememberedFilesInMemory();
+  if (options?.preserveSavedFiles) {
+    clearInMemoryFilesOnly();
+  } else {
+    clearRememberedFilesInMemory();
+  }
   clearProfileCache();
   clearQualityAuditCache();
 

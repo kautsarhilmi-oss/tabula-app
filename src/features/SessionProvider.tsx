@@ -41,6 +41,7 @@ import { ingestExcel } from '../core/duckdb/ingestExcel';
 import { ingestStructuredFile } from '../core/duckdb/ingestStructured';
 import {
   clearRememberedFilesInMemory,
+  getPersistedSessionFileNames,
   initDuckDB,
   rememberUploadedFileInMemory,
   restoreRememberedFiles,
@@ -52,12 +53,11 @@ import {
   downloadChartsAsExcelWorkbook,
   downloadExcelWorkbook,
   excelColumnName,
-  extractMermaidBlocks,
   normalizeExcelSheetName,
-  renderChartSvgMarkup,
   type ExcelExportCell,
   type ExcelExportSheet,
 } from '../core/parsing/extractMermaidBlocks';
+import { buildCleanReportDocumentHtml } from '../core/parsing/formatCleanReportHtml';
 import { clearQualityAuditCache } from '../core/profiling/auditQuality';
 import { clearProfileCache, profileTable } from '../core/profiling/profileTable';
 import type {
@@ -72,6 +72,28 @@ import type {
   UploadMetadata,
   SessionSnapshot,
 } from '../core/types';
+
+function readStoredSnapshotLabel(): string | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.SESSION_SNAPSHOT);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SessionSnapshot | null;
+    if (!parsed || parsed.version !== 1) return null;
+    if (parsed.uploadMetadata?.fileName) {
+      return parsed.uploadMetadata.fileName;
+    }
+    const msgCount = Array.isArray(parsed.messages) ? parsed.messages.length : 0;
+    if (msgCount > 0) {
+      return `${Math.ceil(msgCount / 2)} percakapan analisis`;
+    }
+    if (parsed.notes?.trim()) {
+      return 'Catatan sesi terakhir';
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 export interface SessionContextValue {
   dbSession: DuckDBSession | null;
@@ -130,7 +152,9 @@ export interface SessionContextValue {
   exportResultsPdf: () => void;
   sessionNotes: string;
   setSessionNotes: (notes: string) => void;
+  savedSessionLabel: string | null;
   restoreSession: () => Promise<boolean>;
+  purgeSavedSession: () => void;
   deleteSession: () => Promise<void>;
 }
 
@@ -186,16 +210,63 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
   const messagesRef = useRef<ChatMessage[]>([]);
   messagesRef.current = messages;
 
+  const [savedSessionLabel, setSavedSessionLabel] = useState<string | null>(() =>
+    readStoredSnapshotLabel()
+  );
+
   const setSessionNotes = useCallback((notes: string): void => setSessionNotesState(notes), []);
 
   useEffect(() => {
+    let cancelled = false;
+    void getPersistedSessionFileNames().then((names) => {
+      if (!cancelled && names.length > 0) {
+        setSavedSessionLabel((prev) => prev ?? names.join(', '));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    const completedMessages = messages.filter((message) => !message.isStreaming);
+    const hasMeaningfulData =
+      completedMessages.length > 0 ||
+      uploadMetadata !== null ||
+      sessionNotes.trim().length > 0;
+    if (!hasMeaningfulData) {
+      // Never overwrite a previously saved session with an empty mount/reset state!
+      return;
+    }
     try {
-      const snapshot: SessionSnapshot = { version: 1, savedAt: new Date().toISOString(), messages: messages.filter((message) => !message.isStreaming), notes: sessionNotes, uploadMetadata };
+      const snapshot: SessionSnapshot = {
+        version: 1,
+        savedAt: new Date().toISOString(),
+        messages: completedMessages,
+        notes: sessionNotes,
+        uploadMetadata,
+      };
       localStorage.setItem(STORAGE_KEYS.SESSION_SNAPSHOT, JSON.stringify(snapshot));
+      setSavedSessionLabel(
+        uploadMetadata?.fileName ??
+          (completedMessages.length > 0
+            ? `${Math.ceil(completedMessages.length / 2)} percakapan analisis`
+            : 'Catatan sesi terakhir')
+      );
     } catch {
       // Local history is best-effort and never interrupts analysis.
     }
   }, [messages, sessionNotes, uploadMetadata]);
+
+  const purgeSavedSession = useCallback((): void => {
+    try {
+      localStorage.removeItem(STORAGE_KEYS.SESSION_SNAPSHOT);
+    } catch {
+      // ignore storage error
+    }
+    clearRememberedFilesInMemory();
+    setSavedSessionLabel(null);
+  }, []);
 
   const restoreSession = useCallback(async (): Promise<boolean> => {
     let snapshot: SessionSnapshot | null = null;
@@ -390,7 +461,7 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
           );
         }
 
-        rememberUploadedFileInMemory(file);
+        rememberUploadedFileInMemory(file, undefined, !append);
         const fileDigest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
         const sha256 = Array.from(new Uint8Array(fileDigest), (byte) =>
           byte.toString(16).padStart(2, '0')
@@ -1272,39 +1343,22 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
     setHasExportedTrace(true);
   }, [ablationConfig, messages, uploadMetadata]);
 
-  const collectEmbeddedSvgGalleryHtml = useCallback((): string => {
-    const svgs: string[] = [];
-    for (const msg of messages) {
-      if (msg.role !== 'assistant' || !msg.content) continue;
-      for (const block of extractMermaidBlocks(msg.content)) {
-        const svg = renderChartSvgMarkup(block.code);
-        if (svg) svgs.push(svg);
-      }
-    }
-    if (svgs.length === 0) return '';
-    return `<section style="margin:20px 0 28px 0;padding:16px;border:1px solid #cbd5e1;border-radius:10px;background:#f8fafc"><h2 style="margin:0 0 12px 0;font-size:16px;color:#0f172a">Lampiran Visualisasi Grafik Terverifikasi (${svgs.length} Grafik SVG)</h2>${svgs.join('')}</section>`;
-  }, [messages]);
-
   const exportResultsPdf = useCallback((): void => {
     const popup = window.open('', '_blank');
     if (!popup) {
-      setUploadError('Izinkan pop-up untuk mencetak laporan PDF.');
+      setUploadError('Izinkan pop-up di browser Anda untuk membuka pratinjau laporan PDF.');
       return;
     }
-    const report = formatReproducibleMarkdownReport({
+    const html = buildCleanReportDocumentHtml({
       messages,
-      datasetName: uploadMetadata?.fileName ?? 'dataset',
+      datasetName: uploadMetadata?.fileName ?? 'Dataset Lokal',
       datasetSizeBytes: uploadMetadata?.fileSize ?? 0,
-      datasetSha256: uploadMetadata?.sha256,
-      ablationConfig,
+      tableSchemas,
+      includePrintToolbar: true,
     });
-    const escaped = report.replace(/[&<>]/g, (character) =>
-      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[character] ?? character
-    );
-    const svgGallery = collectEmbeddedSvgGalleryHtml();
-    popup.document.write(`<!doctype html><html lang="id"><meta charset="utf-8"><title>Laporan Analisis Tabula</title><style>body{font:14px/1.6 system-ui,sans-serif;max-width:920px;margin:36px auto;color:#172033;padding:0 20px}pre{white-space:pre-wrap;font:inherit}button{padding:7px 14px;border-radius:6px;border:1px solid #2563eb;background:#2563eb;color:#fff;font-weight:600;cursor:pointer}@media print{button{display:none}}</style><button onclick="window.print()">Cetak / Simpan sebagai PDF</button><h1>Laporan Analisis Tabula</h1>${svgGallery}<pre>${escaped}</pre></html>`);
+    popup.document.write(html);
     popup.document.close();
-  }, [ablationConfig, collectEmbeddedSvgGalleryHtml, messages, uploadMetadata]);
+  }, [messages, tableSchemas, uploadMetadata]);
 
   const exportBenchmarkCsv = useCallback((): void => {
     const benchmarkRows = buildBenchmarkRows(messages);
@@ -1342,18 +1396,13 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
   }, [ablationConfig, messages, uploadMetadata]);
 
   const exportReproducibleDoc = useCallback((): void => {
-    const report = formatReproducibleMarkdownReport({
+    const html = buildCleanReportDocumentHtml({
       messages,
-      datasetName: uploadMetadata?.fileName ?? 'dataset',
+      datasetName: uploadMetadata?.fileName ?? 'Dataset Lokal',
       datasetSizeBytes: uploadMetadata?.fileSize ?? 0,
-      datasetSha256: uploadMetadata?.sha256,
-      ablationConfig,
+      tableSchemas,
+      includePrintToolbar: false,
     });
-    const escapeHtml = (value: string): string => value.replace(/[&<>\"]/g, (char) =>
-      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[char] ?? char
-    );
-    const svgGallery = collectEmbeddedSvgGalleryHtml();
-    const html = `<!doctype html><html lang="id"><meta charset="utf-8"><title>Laporan Analisis Tabula</title><style>body{font:11pt Calibri,Arial,sans-serif;line-height:1.5}pre{white-space:pre-wrap;font:inherit}</style><h1>Laporan Analisis Tabula</h1>${svgGallery}<pre>${escapeHtml(report)}</pre></html>`;
     const blob = new Blob(['\ufeff', html], { type: 'application/msword;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
@@ -1363,7 +1412,7 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
     anchor.click();
     anchor.remove();
     URL.revokeObjectURL(url);
-  }, [ablationConfig, collectEmbeddedSvgGalleryHtml, messages, uploadMetadata]);
+  }, [messages, tableSchemas, uploadMetadata]);
 
   const deleteSession = useCallback(async (): Promise<void> => {
     benchmarkAbortRef.current = true;
@@ -1379,7 +1428,9 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
     setDbSession(null);
     setIsDbReady(false);
 
-    await closeDuckDB(activeSession);
+    // Reset clears active DuckDB RAM workspace while archiving the last session in IndexedDB & localStorage
+    // so the user can still recover it via "Pulihkan Sesi Terakhir".
+    await closeDuckDB(activeSession, { preserveSavedFiles: true });
 
     traceBufferRef.current.clear();
     promptQueueRef.current = [];
@@ -1389,7 +1440,6 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
     setMessages([]);
     messagesRef.current = [];
     setSessionNotesState('');
-    try { localStorage.removeItem(STORAGE_KEYS.SESSION_SNAPSHOT); } catch { /* storage may be unavailable */ }
     setUploadMetadata(null);
     setTables([]);
     setTableSchemas([]);
@@ -1455,7 +1505,9 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
     exportResultsPdf,
     sessionNotes,
     setSessionNotes,
+    savedSessionLabel,
     restoreSession,
+    purgeSavedSession,
     deleteSession,
   };
 

@@ -1959,7 +1959,7 @@ ORDER BY 1 ASC`;
 - **Model Utama yang Digunakan**: **\`${primaryModelName}\`** (didampingi oleh **\`Random Forest Classifier\`** sebagai *Ensemble Pembanding* dan **\`Regularized Logistic Regression\`** sebagai *Linear Baseline*).
 - **Tipe Tugas Pemodelan**: **${taskTypeLabel}** dengan fokus target pada kolom **\`${targetCol?.name ?? numName}\`**.
 - **Mengapa Menggunakan Model Ini? (Alasan Berbasis Karakteristik Statistik Tabel \`${tableName}\`)**:
-  1. **Skala Sampel Besar ($N = ${schema.rowCount.toLocaleString()}$ Baris)**: Dengan ukuran populasi **${schema.rowCount.toLocaleString()} baris**, algoritma berbasis *Histogram Gradient Boosting* (**XGBoost / LightGBM**) memiliki kompleksitas komputasi $O(N \cdot \text{bins})$ yang jauh lebih cepat dan akurat dibandingkan SVM atau KNN, serta mampu mempelajari pola interaksi non-linear tanpa *underfitting*.
+  1. **Skala Sampel Besar ($N = ${schema.rowCount.toLocaleString()}$ Baris)**: Dengan ukuran populasi **${schema.rowCount.toLocaleString()} baris**, algoritma berbasis *Histogram Gradient Boosting* (**XGBoost / LightGBM**) memiliki kompleksitas komputasi $O(N \\cdot \\text{bins})$ yang jauh lebih cepat dan akurat dibandingkan SVM atau KNN, serta mampu mempelajari pola interaksi non-linear tanpa *underfitting*.
   2. **Ketahanan terhadap Kemencengan Distribusi (*Skewness*) & Rentang Kuartil**: Berdasarkan profil statistik DuckDB, variabel numerik utama memiliki rata-rata kemencengan **$|\\text{skewness}| = ${avgAbsSkew}$** (maksimum **${maxAbsSkew}** pada kolom **\`${mostSkewedCol?.name ?? numName}\`** dengan bentuk distribusi **\`${mostSkewedCol?.distributionShape ?? 'symmetric'}\`**). Berbeda dengan regresi linear yang sensitif terhadap kemencengan dan outlier, pemisahan pohon keputusan (*tree splitting*) pada **XGBoost** dan **Random Forest** bersifat *monotonic-invariant* (kebal terhadap kemencengan distribusi).
   3. **Komposisi Fitur (${numericCols.length} Numerik vs ${categoricalCols.length} Kategorikal) & Keseimbangan Target**: ${balanceNote}
 
@@ -1973,7 +1973,7 @@ ${JSON.stringify(modelSelectionMatrix, null, 2)}
 ---
 
 ${featureImportanceSection}### 4. Simulasi Model Klasifikasi & Scoring Prediksi (DuckDB SQL)
-Menggunakan ambang batas kuantil empiris pada kolom **\`${numName}\`** ($Q_1 = ${q1}$, $\text{Median} = ${med}$, $Q_3 = ${q3}$, $\text{IQR} = ${iqrVal}$), berikut adalah hasil segmentasi prediksi atas seluruh **${schema.rowCount.toLocaleString()} baris**:
+Menggunakan ambang batas kuantil empiris pada kolom **\`${numName}\`** ($Q_1 = ${q1}$, $\\text{Median} = ${med}$, $Q_3 = ${q3}$, $\\text{IQR} = ${iqrVal}$), berikut adalah hasil segmentasi prediksi atas seluruh **${schema.rowCount.toLocaleString()} baris**:
 
 \`\`\`table
 ${JSON.stringify(simRes.rows, null, 2)}

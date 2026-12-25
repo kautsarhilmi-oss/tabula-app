@@ -399,23 +399,8 @@ export function ChatInput({
           )}
         </div>
 
-        <div
-          style={{
-            marginTop: '7px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            fontSize: '11px',
-            color: 'var(--text-muted)',
-            padding: '0 2px',
-          }}
-        >
+        <div style={{ marginTop: '6px' }}>
           <UploadStatus />
-          <span>
-            {isStreaming
-              ? 'Enter untuk menambah ke antrian · Shift+Enter baris baru'
-              : 'Enter untuk kirim · Shift+Enter baris baru'}
-          </span>
         </div>
       </div>
     </div>

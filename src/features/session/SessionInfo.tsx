@@ -31,17 +31,20 @@ export function SessionInfo(): React.ReactElement | null {
       style={{
         display: 'flex',
         alignItems: 'center',
-        gap: '8px',
+        gap: '6px',
+        minWidth: 0,
+        maxWidth: '100%',
         fontSize: '12px',
         color: 'var(--text-muted)',
       }}
     >
-      <span style={{ color: 'var(--border-strong)' }}>|</span>
       <span
         style={{
           display: 'inline-flex',
           alignItems: 'center',
-          gap: '6px',
+          gap: '5px',
+          minWidth: 0,
+          maxWidth: '100%',
           padding: '3px 6px 3px 9px',
           borderRadius: '6px',
           backgroundColor: 'var(--bg-subtle)',
@@ -50,7 +53,17 @@ export function SessionInfo(): React.ReactElement | null {
           fontWeight: 500,
         }}
       >
-        <span>{uploadMetadata.fileName}</span>
+        <span
+          title={uploadMetadata.fileName}
+          style={{
+            maxWidth: '140px',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          {uploadMetadata.fileName}
+        </span>
         <button
           type="button"
           disabled={isStreaming}
@@ -71,6 +84,7 @@ export function SessionInfo(): React.ReactElement | null {
             fontSize: '10.5px',
             fontWeight: 500,
             lineHeight: 1,
+            flexShrink: 0,
             cursor: isStreaming ? 'not-allowed' : 'pointer',
           }}
         >
@@ -96,6 +110,7 @@ export function SessionInfo(): React.ReactElement | null {
             fontSize: '10.5px',
             fontWeight: 500,
             lineHeight: 1,
+            flexShrink: 0,
             cursor: isStreaming ? 'not-allowed' : 'pointer',
           }}
         >
@@ -120,16 +135,13 @@ export function SessionInfo(): React.ReactElement | null {
             color: 'var(--text-muted)',
             fontSize: '13px',
             lineHeight: 1,
+            flexShrink: 0,
             cursor: isStreaming ? 'not-allowed' : 'pointer',
             padding: 0,
           }}
         >
           ×
         </button>
-      </span>
-      <span style={{ color: 'var(--text-muted)' }}>
-        {summary.totalRows.toLocaleString()} baris
-        {summary.totalColumns > 0 ? ` · ${summary.totalColumns} kolom` : ''}
       </span>
     </div>
   );

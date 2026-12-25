@@ -34,7 +34,6 @@ export function ChatPanel(): React.ReactElement {
     sendMessage,
     abortGeneration,
     isStreaming,
-    isRunningBenchmarkSuite,
     isDbReady,
     isUploading,
     tables,
@@ -42,8 +41,6 @@ export function ChatPanel(): React.ReactElement {
     uploadFile,
     appendUploadFile,
     importPublicCsv,
-    loadSampleDataset,
-    runDefenseDemoTour,
     isCleaningTable,
     canUndoClean,
     lastCleanResult,
@@ -55,7 +52,9 @@ export function ChatPanel(): React.ReactElement {
     downloadTableWithChartsExcel,
     sessionNotes,
     setSessionNotes,
+    savedSessionLabel,
     restoreSession,
+    purgeSavedSession,
   } = useSession();
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -962,6 +961,27 @@ export function ChatPanel(): React.ReactElement {
                         }}
                       >
                         {catalogLoading ? 'Memeriksa sumber…' : 'Periksa Tautan'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const sourceUrl = window.prompt(
+                            'Tempel tautan HTTPS langsung ke berkas CSV/TSV publik:'
+                          );
+                          if (sourceUrl?.trim()) void importPublicCsv(sourceUrl);
+                        }}
+                        style={{
+                          padding: '4px 10px',
+                          borderRadius: 6,
+                          border: '1px solid var(--border-strong)',
+                          backgroundColor: 'var(--bg-card)',
+                          color: 'var(--text-primary)',
+                          fontSize: '11.5px',
+                          fontWeight: 500,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        Impor URL CSV...
                       </button>
                     </div>
                     <div style={{ display: 'grid', gap: 6, marginTop: 4 }}>
@@ -3155,18 +3175,18 @@ export function ChatPanel(): React.ReactElement {
             <div
               style={{
                 maxWidth: '760px',
-                margin: '28px auto 0 auto',
+                margin: '16px auto 0 auto',
                 display: 'flex',
                 flexDirection: 'column',
                 alignItems: 'center',
-                justifyContent: 'center',
                 textAlign: 'center',
               }}
             >
               {tables.length === 0 ? (
                 <div
                   style={{
-                    padding: '38px 28px',
+                    boxSizing: 'border-box',
+                    padding: '26px 20px',
                     borderRadius: '10px',
                     border: '1px dashed var(--border-strong)',
                     backgroundColor: 'var(--bg-card)',
@@ -3292,10 +3312,9 @@ export function ChatPanel(): React.ReactElement {
                     style={{
                       marginTop: '18px',
                       display: 'flex',
+                      flexDirection: 'column',
                       alignItems: 'center',
-                      justifyContent: 'center',
                       gap: '10px',
-                      flexWrap: 'wrap',
                     }}
                   >
                     <button
@@ -3303,12 +3322,12 @@ export function ChatPanel(): React.ReactElement {
                       disabled={!isDbReady || isUploading}
                       onClick={() => emptyFileInputRef.current?.click()}
                       style={{
-                        padding: '8px 16px',
+                        padding: '9px 18px',
                         borderRadius: '7px',
                         border: '1px solid #2563eb',
                         backgroundColor: '#2563eb',
                         color: '#ffffff',
-                        fontSize: '12.5px',
+                        fontSize: '13px',
                         fontWeight: 600,
                         cursor:
                           !isDbReady || isUploading ? 'not-allowed' : 'pointer',
@@ -3318,78 +3337,60 @@ export function ChatPanel(): React.ReactElement {
                       {isUploading ? 'Memuat Tabel...' : 'Pilih Excel / CSV / Parquet / JSON'}
                     </button>
 
-                    <button
-                      type="button"
-                      disabled={!isDbReady || isUploading}
-                      onClick={() => {
-                        void loadSampleDataset();
-                      }}
-                      style={{
-                        padding: '8px 16px',
-                        borderRadius: '7px',
-                        border: '1px solid var(--border-strong)',
-                        backgroundColor: 'var(--bg-subtle)',
-                        color: 'var(--text-primary)',
-                        fontSize: '12.5px',
-                        fontWeight: 600,
-                        cursor:
-                          !isDbReady || isUploading ? 'not-allowed' : 'pointer',
-                        opacity: !isDbReady || isUploading ? 0.65 : 1,
-                      }}
-                    >
-                      Coba dengan Data Contoh
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={!isDbReady || isUploading || isStreaming || isRunningBenchmarkSuite}
-                      onClick={() => {
-                        void runDefenseDemoTour();
-                      }}
-                      style={{
-                        padding: '8px 16px',
-                        borderRadius: '7px',
-                        border: '1px solid #0d9488',
-                        backgroundColor: '#0d9488',
-                        color: '#ffffff',
-                        fontSize: '12.5px',
-                        fontWeight: 600,
-                        cursor:
-                          !isDbReady || isUploading || isStreaming || isRunningBenchmarkSuite
-                            ? 'not-allowed'
-                            : 'pointer',
-                        opacity:
-                          !isDbReady || isUploading || isStreaming || isRunningBenchmarkSuite
-                            ? 0.65
-                            : 1,
-                      }}
-                      title="Jalankan otomatis 3 skenario inti: Audit Kualitas, Uji Hipotesis Welch t-test, dan Korelasi Eksekutif"
-                    >
-                      Mode Demo Sidang (3 Skenario)
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={!isDbReady || isUploading}
-                      onClick={() => {
-                        void restoreLocalWorkspace();
-                      }}
-                      style={{
-                        padding: '8px 14px',
-                        borderRadius: '7px',
-                        border: '1px solid var(--border-strong)',
-                        backgroundColor: 'var(--bg-card)',
-                        color: 'var(--text-secondary)',
-                        fontSize: '12px',
-                        fontWeight: 500,
-                        cursor:
-                          !isDbReady || isUploading ? 'not-allowed' : 'pointer',
-                        opacity: !isDbReady || isUploading ? 0.65 : 1,
-                      }}
-                      title="Pulihkan tabel dan riwayat sesi terakhir dari penyimpanan lokal browser (IndexedDB)"
-                    >
-                      Pulihkan Sesi Terakhir
-                    </button>
+                    {savedSessionLabel && (
+                      <div
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: '8px',
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        <button
+                          type="button"
+                          disabled={!isDbReady || isUploading}
+                          onClick={() => {
+                            void restoreLocalWorkspace();
+                          }}
+                          style={{
+                            padding: '7px 14px',
+                            borderRadius: '7px',
+                            border: '1px solid var(--border-strong)',
+                            backgroundColor: 'var(--bg-subtle)',
+                            color: 'var(--text-primary)',
+                            fontSize: '12px',
+                            fontWeight: 500,
+                            cursor:
+                              !isDbReady || isUploading ? 'not-allowed' : 'pointer',
+                            opacity: !isDbReady || isUploading ? 0.65 : 1,
+                          }}
+                          title="Kembalikan berkas dan riwayat percakapan dari sesi sebelumnya yang tersimpan di browser ini"
+                        >
+                          Pulihkan Sesi Terakhir ({savedSessionLabel})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            purgeSavedSession();
+                            setRestoreNotice('');
+                          }}
+                          style={{
+                            padding: '5px 8px',
+                            borderRadius: '6px',
+                            border: 'none',
+                            backgroundColor: 'transparent',
+                            color: 'var(--text-muted)',
+                            fontSize: '11.5px',
+                            cursor: 'pointer',
+                            textDecoration: 'underline',
+                          }}
+                          title="Hapus permanen salinan sesi terakhir dari penyimpanan browser perangkat ini"
+                        >
+                          Hapus riwayat
+                        </button>
+                      </div>
+                    )}
                   </div>
                   {restoreNotice && (
                     <div style={{ marginTop: '8px', fontSize: '11.5px', color: 'var(--badge-blue-text)' }}>

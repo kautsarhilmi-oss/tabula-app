@@ -50,7 +50,7 @@ export function UploadStatus(): React.ReactElement | null {
   }
 
   if (!isUploading && tables.length === 0) {
-    return <span />;
+    return null;
   }
 
   return (
