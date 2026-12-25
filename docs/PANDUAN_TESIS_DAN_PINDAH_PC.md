@@ -45,9 +45,26 @@
 4. **Universal 4-Role AI Data Workbench (`src/core/agent/localSynthesis.ts` & `src/features/chat/MessageRenderer.tsx`):**
    - 4 Kartu Peran Profesi: **Data Analyst** (Statistik & Uji $H_0$), **Data Scientist** (Rekomendasi Model ML, Matriks Seleksi Algoritma, Simulasi Skor SQL & Kode Python), **Data Engineer** (Audit Hygiene Score, Outlier $1.5\times\text{IQR}$, Pipeline ETL SQL & Pandas), dan **Admin & Eksekutif** (Tabel Rekapitulasi, 10 Baris Prioritas, & Insight Strategis BOD).
 
-5. **Fitur Ekspor Akademik & Praktis (`src/features/chat/MessageBubble.tsx`, `MermaidBlock.tsx`, & `ChatInput.tsx`):**
+5. **Fitur Ekspor Akademik, Ketahanan Produksi, & Workbench Analitik (`src/features/` & `api/chat.js`):**
    - **Visual Forensic Privacy & Hybrid Offloading Inspector** (klik badge `🔒 100% Private`).
    - **Interactive 3-Tier Numerical Verification Audit Inspector** (klik badge `✓ Verified`).
-   - **1-Click Export Bab 4 Tesis (`.md`) & Copy Tabel LaTeX Booktabs (`.tex`)**.
-   - **Auto-Attach Multi-Sheet Excel (`.xlsx`) & CSV** setiap kali meminta grafik/bar/pie chart.
-   - **Asynchronous Prompt Queue** (bisa mengetik dan mengantrikan prompt berikutnya saat AI sedang bekerja).
+   - **Mode Demo Sidang 1-Klik (3 Skenario Otomatis)** & **IndexedDB v2 Session Persistence** (`csv`, `tsv`, `xlsx`, `parquet`, `json`, `ndjson` $\le 50\text{ MB}$).
+   - **Guided Multi-Table JOIN Builder** (`INNER` / `LEFT` / `FULL`), **SQL Console + Query History Chips**, dan **Interactive Pivot Builder**.
+   - **Ekspor Lengkap:** **Parquet (`.parquet`)**, **Multi-Sheet Excel (`.xlsx`)**, **CSV**, **PDF + Galeri Grafik SVG**, **Word (`.doc`)**, serta **Bab 4 Tesis (`.md`) & Tabel LaTeX Booktabs (`.tex`)**.
+   - **Hardened Edge Proxy & UI ErrorBoundary:** Pembatasan laju per-IP (`Retry-After`), batas payload 48KB, *multi-credential failover*, dan isolasi *crash* per komponen visual.
+
+---
+
+## 3. Perintah Pengujian & Reproduksi Eksperimen Tesis
+
+Jalankan perintah berikut di terminal untuk memverifikasi seluruh komponen secara otomatis:
+
+```bash
+npm run typecheck              # Pemeriksaan tipe TypeScript ketat
+npm test                       # 32 Unit & Integration tests (Vitest + DuckDB-WASM)
+npm run build                  # Build produksi Vite
+npm run evaluate:faithfulness  # Benchmark L1-L5 -> benchmark-results/faithfulness-evaluation.json
+npm run benchmark              # Benchmark skalabilitas DuckDB-WASM hingga 500.000 baris
+npm run test:e2e               # Uji E2E browser otomatis dengan Playwright Chromium
+```
+

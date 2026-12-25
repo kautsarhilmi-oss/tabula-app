@@ -49,6 +49,8 @@ function getRamStore(): InMemoryRamSingleton {
   };
 }
 
+const MAX_PERSISTED_FILE_BYTES = 50 * 1024 * 1024;
+
 export function rememberUploadedFileInMemory(file: File, handle?: FileSystemFileHandle): void {
   const store = getRamStore();
   store.inMemoryFiles = [
@@ -57,6 +59,9 @@ export function rememberUploadedFileInMemory(file: File, handle?: FileSystemFile
   ];
   store.filesByName.set(file.name, file);
   if (handle) rememberUploadedFileHandle(handle);
+  if (file.size <= MAX_PERSISTED_FILE_BYTES) {
+    rememberUploadedFileBlob(file);
+  }
 }
 
 export function getRememberedFilesInMemory(): File[] {
@@ -67,22 +72,52 @@ export function clearRememberedFilesInMemory(): void {
   const store = getRamStore();
   store.inMemoryFiles = [];
   store.filesByName.clear();
+  if (typeof indexedDB === 'undefined') return;
   try {
-    const request = indexedDB.open('tabula-local-session', 1);
-    request.onsuccess = () => {
-      const database = request.result;
-      const transaction = database.transaction('handles', 'readwrite');
-      transaction.objectStore('handles').clear();
-      transaction.oncomplete = () => database.close();
-    };
+    void (async () => {
+      const database = await openSessionIdb();
+      const storeNames = Array.from(database.objectStoreNames).filter(
+        (n) => n === 'handles' || n === 'files'
+      );
+      if (storeNames.length > 0) {
+        const transaction = database.transaction(storeNames, 'readwrite');
+        for (const name of storeNames) {
+          transaction.objectStore(name).clear();
+        }
+        await transactionDone(transaction);
+      }
+      database.close();
+    })().catch(() => {});
   } catch { /* IndexedDB is optional */ }
 }
 
-export function rememberUploadedFileHandle(handle: FileSystemFileHandle): void {
-  if (typeof window === 'undefined') return;
+export function rememberUploadedFileBlob(file: File): void {
+  if (typeof window === 'undefined' || typeof indexedDB === 'undefined') return;
   try {
     void (async () => {
-      const db = await openHandleStore();
+      const buffer = await file.arrayBuffer();
+      const db = await openSessionIdb();
+      const transaction = db.transaction('files', 'readwrite');
+      transaction.objectStore('files').put(
+        {
+          name: file.name,
+          type: file.type || 'application/octet-stream',
+          lastModified: file.lastModified || Date.now(),
+          buffer,
+        },
+        file.name
+      );
+      await transactionDone(transaction);
+      db.close();
+    })().catch(() => {});
+  } catch { /* IndexedDB may be unavailable */ }
+}
+
+export function rememberUploadedFileHandle(handle: FileSystemFileHandle): void {
+  if (typeof window === 'undefined' || typeof indexedDB === 'undefined') return;
+  try {
+    void (async () => {
+      const db = await openSessionIdb();
       const transaction = db.transaction('handles', 'readwrite');
       transaction.objectStore('handles').put(handle, handle.name);
       await transactionDone(transaction);
@@ -93,26 +128,75 @@ export function rememberUploadedFileHandle(handle: FileSystemFileHandle): void {
 
 export async function restoreRememberedFiles(): Promise<File[]> {
   const store = getRamStore();
-  try {
-    const db = await openHandleStore();
-    const transaction = db.transaction('handles', 'readonly');
-    const handles = await requestResult(transaction.objectStore('handles').getAll()) as FileSystemFileHandle[];
-    await transactionDone(transaction);
-    db.close();
-    for (const handle of handles) {
-      let permission = await getReadPermission(handle);
-      const request = (handle as FileSystemFileHandle & { requestPermission?: (descriptor: { mode: 'read' }) => Promise<PermissionState> }).requestPermission;
-      if (permission === 'prompt' && request) permission = await request.call(handle, { mode: 'read' });
-      if (permission === 'granted') store.filesByName.set(handle.name, await handle.getFile());
-    }
-  } catch { /* return any File objects still resident in this tab */ }
+  if (typeof indexedDB !== 'undefined') {
+    try {
+      const db = await openSessionIdb();
+      if (db.objectStoreNames.contains('files')) {
+        const txFiles = db.transaction('files', 'readonly');
+        const records = (await requestResult(txFiles.objectStore('files').getAll())) as Array<{
+          name: string;
+          type: string;
+          lastModified?: number;
+          buffer: ArrayBuffer;
+        }>;
+        await transactionDone(txFiles);
+        for (const rec of records) {
+          if (rec && rec.name && rec.buffer && !store.filesByName.has(rec.name)) {
+            const restoredFile = new File([rec.buffer], rec.name, {
+              type: rec.type || 'application/octet-stream',
+              lastModified: rec.lastModified ?? Date.now(),
+            });
+            store.filesByName.set(rec.name, restoredFile);
+            if (!store.inMemoryFiles.some((f) => f.name === rec.name)) {
+              store.inMemoryFiles.push(restoredFile);
+            }
+          }
+        }
+      }
+      if (db.objectStoreNames.contains('handles')) {
+        const transaction = db.transaction('handles', 'readonly');
+        const handles = (await requestResult(
+          transaction.objectStore('handles').getAll()
+        )) as FileSystemFileHandle[];
+        await transactionDone(transaction);
+        for (const handle of handles) {
+          if (store.filesByName.has(handle.name)) continue;
+          let permission = await getReadPermission(handle);
+          const request = (
+            handle as FileSystemFileHandle & {
+              requestPermission?: (descriptor: { mode: 'read' }) => Promise<PermissionState>;
+            }
+          ).requestPermission;
+          if (permission === 'prompt' && request) {
+            permission = await request.call(handle, { mode: 'read' });
+          }
+          if (permission === 'granted') {
+            const f = await handle.getFile();
+            store.filesByName.set(handle.name, f);
+            if (!store.inMemoryFiles.some((existing) => existing.name === f.name)) {
+              store.inMemoryFiles.push(f);
+            }
+          }
+        }
+      }
+      db.close();
+    } catch { /* return any File objects still resident in this tab */ }
+  }
   return [...store.filesByName.values()];
 }
 
-function openHandleStore(): Promise<IDBDatabase> {
+function openSessionIdb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('tabula-local-session', 1);
-    request.onupgradeneeded = () => request.result.createObjectStore('handles');
+    const request = indexedDB.open('tabula-local-session', 2);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains('handles')) {
+        db.createObjectStore('handles');
+      }
+      if (!db.objectStoreNames.contains('files')) {
+        db.createObjectStore('files');
+      }
+    };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });

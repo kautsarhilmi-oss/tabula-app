@@ -7,3 +7,7 @@ dist/
 *.zip
 .DS_Store
 Thumbs.db
+*.tsbuildinfo
+test-results/
+playwright-report/
+

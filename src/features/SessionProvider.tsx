@@ -28,7 +28,7 @@ import {
   clearDerivedColumnAuditLog,
   getDerivedColumnAuditLog,
 } from '../core/duckdb/addColumns';
-import { executeAutoJoinTables } from '../core/duckdb/advancedAnalytics';
+import { executeAutoJoinTables, type SqlJoinType } from '../core/duckdb/advancedAnalytics';
 import {
   cleanTableAutomatically,
   dropTableCleanBackup,
@@ -43,6 +43,7 @@ import {
   clearRememberedFilesInMemory,
   initDuckDB,
   rememberUploadedFileInMemory,
+  restoreRememberedFiles,
 } from '../core/duckdb/initDuckDB';
 import { listTables } from '../core/duckdb/listTables';
 import { extractArrowRowsNormalized } from '../core/duckdb/runSQL';
@@ -51,7 +52,9 @@ import {
   downloadChartsAsExcelWorkbook,
   downloadExcelWorkbook,
   excelColumnName,
+  extractMermaidBlocks,
   normalizeExcelSheetName,
+  renderChartSvgMarkup,
   type ExcelExportCell,
   type ExcelExportSheet,
 } from '../core/parsing/extractMermaidBlocks';
@@ -99,14 +102,22 @@ export interface SessionContextValue {
   appendUploadFile: (file: File) => Promise<void>;
   importPublicCsv: (sourceUrl: string) => Promise<void>;
   loadSampleDataset: () => Promise<void>;
+  runDefenseDemoTour: () => Promise<void>;
   isCleaningTable: boolean;
   canUndoClean: boolean;
   lastCleanResult: AutoCleanResult | null;
   autoCleanActiveTable: () => Promise<AutoCleanResult | null>;
   undoAutoCleanTable: () => Promise<void>;
-  joinTablesInDb: (leftTable: string, rightTable: string, joinCol: string) => Promise<string | null>;
+  joinTablesInDb: (
+    leftTable: string,
+    rightTable: string,
+    joinCol: string,
+    rightJoinCol?: string,
+    joinType?: SqlJoinType
+  ) => Promise<string | null>;
   removeTable: (tableName?: string) => Promise<void>;
   downloadTableCsv: (tableName?: string) => Promise<void>;
+  downloadTableParquet: (tableName?: string) => Promise<void>;
   downloadTableWithChartsExcel: (tableName?: string, chartCodes?: string[]) => Promise<void>;
   downloadAllTablesExcel: () => Promise<void>;
   sendMessage: (content: string) => Promise<void>;
@@ -189,20 +200,28 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
   const restoreSession = useCallback(async (): Promise<boolean> => {
     let snapshot: SessionSnapshot | null = null;
     try { snapshot = JSON.parse(localStorage.getItem(STORAGE_KEYS.SESSION_SNAPSHOT) ?? 'null') as SessionSnapshot | null; } catch { return false; }
-    if (!snapshot || snapshot.version !== 1 || !Array.isArray(snapshot.messages)) return false;
-    const restoredMessages = snapshot.messages.filter((message) => message && (message.role === 'user' || message.role === 'assistant') && typeof message.content === 'string' && !message.isStreaming);
-    setMessages(restoredMessages);
-    messagesRef.current = restoredMessages;
-    setSessionNotesState(typeof snapshot.notes === 'string' ? snapshot.notes : '');
-    const storedFiles = await import('../core/duckdb/initDuckDB').then((mod) => mod.restoreRememberedFiles());
+    const storedFiles = await restoreRememberedFiles();
+    const hasSnapshot = Boolean(snapshot && snapshot.version === 1 && Array.isArray(snapshot.messages) && (snapshot.messages.length > 0 || snapshot.notes || snapshot.uploadMetadata));
+    if (!hasSnapshot && storedFiles.length === 0) return false;
+    if (snapshot && snapshot.version === 1 && Array.isArray(snapshot.messages)) {
+      const restoredMessages = snapshot.messages.filter((message) => message && (message.role === 'user' || message.role === 'assistant') && typeof message.content === 'string' && !message.isStreaming);
+      setMessages(restoredMessages);
+      messagesRef.current = restoredMessages;
+      setSessionNotesState(typeof snapshot.notes === 'string' ? snapshot.notes : '');
+    }
     if (storedFiles.length > 0 && dbSessionRef.current) {
       const existing = await listTables(dbSessionRef.current);
       for (const table of existing) await dbSessionRef.current.conn.query(`DROP TABLE IF EXISTS ${quoteIdent(table.tableName)};`);
       for (const [index, file] of storedFiles.entries()) {
         const lower = file.name.toLowerCase();
         const prefix = index > 0 ? `${sanitizeIdentifier(file.name)}_restored_${index}_` : '';
-        if (lower.endsWith('.csv') || lower.endsWith('.tsv')) await ingestCSV(dbSessionRef.current, file, `${sanitizeIdentifier(file.name)}${prefix ? `_restored_${index}` : ''}`);
-        else if (lower.endsWith('.xlsx') || lower.endsWith('.xls')) await ingestExcel(dbSessionRef.current, file, prefix);
+        if (lower.endsWith('.csv') || lower.endsWith('.tsv')) {
+          await ingestCSV(dbSessionRef.current, file, `${sanitizeIdentifier(file.name)}${prefix ? `_restored_${index}` : ''}`);
+        } else if (lower.endsWith('.xlsx') || lower.endsWith('.xls')) {
+          await ingestExcel(dbSessionRef.current, file, prefix);
+        } else if (lower.endsWith('.parquet') || lower.endsWith('.json') || lower.endsWith('.jsonl') || lower.endsWith('.ndjson')) {
+          await ingestStructuredFile(dbSessionRef.current, file, `${sanitizeIdentifier(file.name)}${prefix ? `_restored_${index}` : ''}`);
+        }
       }
       const restoredTables = await listTables(dbSessionRef.current);
       setTables(restoredTables);
@@ -212,7 +231,7 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
         const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
         return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
       }));
-      setUploadMetadata(snapshot.uploadMetadata ? { ...snapshot.uploadMetadata, tables: restoredTables } : { fileName: storedFiles.map((file) => file.name).join(', '), fileSize: restoredFileSize, sha256: restoredDigests.join(':'), uploadedAt: new Date().toISOString(), tables: restoredTables });
+      setUploadMetadata(snapshot?.uploadMetadata ? { ...snapshot.uploadMetadata, tables: restoredTables } : { fileName: storedFiles.map((file) => file.name).join(', '), fileSize: restoredFileSize, sha256: restoredDigests.join(':'), uploadedAt: new Date().toISOString(), tables: restoredTables });
     }
     return true;
   }, []);
@@ -553,12 +572,21 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
   }, [dbSession, tables]);
 
   const joinTablesInDb = useCallback(
-    async (leftTable: string, rightTable: string, joinCol: string): Promise<string | null> => {
+    async (
+      leftTable: string,
+      rightTable: string,
+      joinCol: string,
+      rightJoinCol?: string,
+      joinType?: SqlJoinType
+    ): Promise<string | null> => {
       if (!dbSession) return null;
       setIsCleaningTable(true);
       setUploadError(null);
       try {
-        const joinedName = await executeAutoJoinTables(dbSession, leftTable, rightTable, joinCol);
+        const joinedName = await executeAutoJoinTables(dbSession, leftTable, rightTable, joinCol, {
+          rightJoinCol,
+          joinType,
+        });
         const updatedTables = await listTables(dbSession);
         const refreshedProfiles: TableSchema[] = [];
         for (const t of updatedTables) {
@@ -679,6 +707,38 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
         setUploadError(`Failed to export CSV: ${message}`);
+      }
+    },
+    [dbSession, tables]
+  );
+
+  const downloadTableParquet = useCallback(
+    async (targetTableName?: string): Promise<void> => {
+      const tableToExport = targetTableName ?? tables[0]?.tableName;
+      if (!dbSession || !tableToExport) {
+        return;
+      }
+
+      const tmpFileName = `__export_${tableToExport}_${Date.now()}.parquet`;
+      try {
+        await dbSession.conn.query(
+          `COPY ${quoteIdent(tableToExport)} TO '${tmpFileName}' (FORMAT PARQUET);`
+        );
+        const buffer = await dbSession.db.copyFileToBuffer(tmpFileName);
+        await dbSession.db.dropFile(tmpFileName).catch(() => {});
+        const blob = new Blob([buffer], { type: 'application/vnd.apache.parquet' });
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = `${tableToExport}.parquet`;
+        document.body.appendChild(anchor);
+        anchor.click();
+        document.body.removeChild(anchor);
+        URL.revokeObjectURL(url);
+      } catch (err: unknown) {
+        await dbSession.db.dropFile(tmpFileName).catch(() => {});
+        const message = err instanceof Error ? err.message : String(err);
+        setUploadError(`Gagal mengekspor Parquet: ${message}`);
       }
     },
     [dbSession, tables]
@@ -1134,6 +1194,58 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
     }
   }, [dbSession, executeSinglePrompt, isRunningBenchmarkSuite, isStreaming, tableSchemas, tables.length]);
 
+  const runDefenseDemoTour = useCallback(async (): Promise<void> => {
+    if (!dbSession || isStreaming || isRunningBenchmarkSuite || isUploading) {
+      return;
+    }
+
+    benchmarkAbortRef.current = false;
+    setIsRunningBenchmarkSuite(true);
+
+    try {
+      let targetTable = tables[0]?.tableName ?? '';
+      if (!targetTable) {
+        setBenchmarkProgressLabel('Demo 1/4: Memuat dataset sampel lokal...');
+        const sampleFile = createSampleCsvFile();
+        await uploadFile(sampleFile);
+        const loaded = await listTables(dbSession);
+        targetTable = loaded[0]?.tableName ?? 'contoh_kinerja_cabang';
+      }
+
+      const demoPrompts = [
+        {
+          label: 'Demo 1/3: Audit Kualitas Data & Deteksi Outlier (1.5×IQR)',
+          prompt: `Audit kebersihan data, baris ganda, sel kosong, dan deteksi nilai ekstrem (1.5×IQR) pada ${targetTable}`,
+        },
+        {
+          label: 'Demo 2/3: Uji Hipotesis Statistik (Welch t-test & Cohen d)',
+          prompt: `Jalankan uji hipotesis statistik (Welch's t-test, p-value, dan Cohen's d) antar kelompok utama pada ${targetTable}`,
+        },
+        {
+          label: 'Demo 3/3: Analisis Korelasi & Rekomendasi Eksekutif',
+          prompt: `Urutkan faktor penentu dengan Korelasi Pearson dan susun ringkasan rekomendasi eksekutif untuk Manajer dari ${targetTable}`,
+        },
+      ];
+
+      for (const step of demoPrompts) {
+        if (benchmarkAbortRef.current) break;
+        setBenchmarkProgressLabel(step.label);
+        await executeSinglePrompt(step.prompt);
+      }
+    } finally {
+      setIsRunningBenchmarkSuite(false);
+      setBenchmarkProgressLabel(null);
+    }
+  }, [
+    dbSession,
+    executeSinglePrompt,
+    isRunningBenchmarkSuite,
+    isStreaming,
+    isUploading,
+    tables,
+    uploadFile,
+  ]);
+
   const exportTraceJson = useCallback((): void => {
     const benchmarkRows = buildBenchmarkRows(messages);
     const jsonString = JSON.stringify(
@@ -1160,6 +1272,19 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
     setHasExportedTrace(true);
   }, [ablationConfig, messages, uploadMetadata]);
 
+  const collectEmbeddedSvgGalleryHtml = useCallback((): string => {
+    const svgs: string[] = [];
+    for (const msg of messages) {
+      if (msg.role !== 'assistant' || !msg.content) continue;
+      for (const block of extractMermaidBlocks(msg.content)) {
+        const svg = renderChartSvgMarkup(block.code);
+        if (svg) svgs.push(svg);
+      }
+    }
+    if (svgs.length === 0) return '';
+    return `<section style="margin:20px 0 28px 0;padding:16px;border:1px solid #cbd5e1;border-radius:10px;background:#f8fafc"><h2 style="margin:0 0 12px 0;font-size:16px;color:#0f172a">Lampiran Visualisasi Grafik Terverifikasi (${svgs.length} Grafik SVG)</h2>${svgs.join('')}</section>`;
+  }, [messages]);
+
   const exportResultsPdf = useCallback((): void => {
     const popup = window.open('', '_blank');
     if (!popup) {
@@ -1176,9 +1301,10 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
     const escaped = report.replace(/[&<>]/g, (character) =>
       ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[character] ?? character
     );
-    popup.document.write(`<!doctype html><html lang="id"><meta charset="utf-8"><title>Laporan Analisis Tabula</title><style>body{font:14px/1.6 system-ui,sans-serif;max-width:900px;margin:36px auto;color:#172033;padding:0 20px}pre{white-space:pre-wrap;font:inherit}@media print{button{display:none}}</style><button onclick="window.print()">Cetak / Simpan sebagai PDF</button><h1>Laporan Analisis Tabula</h1><pre>${escaped}</pre></html>`);
+    const svgGallery = collectEmbeddedSvgGalleryHtml();
+    popup.document.write(`<!doctype html><html lang="id"><meta charset="utf-8"><title>Laporan Analisis Tabula</title><style>body{font:14px/1.6 system-ui,sans-serif;max-width:920px;margin:36px auto;color:#172033;padding:0 20px}pre{white-space:pre-wrap;font:inherit}button{padding:7px 14px;border-radius:6px;border:1px solid #2563eb;background:#2563eb;color:#fff;font-weight:600;cursor:pointer}@media print{button{display:none}}</style><button onclick="window.print()">Cetak / Simpan sebagai PDF</button><h1>Laporan Analisis Tabula</h1>${svgGallery}<pre>${escaped}</pre></html>`);
     popup.document.close();
-  }, [ablationConfig, messages, uploadMetadata]);
+  }, [ablationConfig, collectEmbeddedSvgGalleryHtml, messages, uploadMetadata]);
 
   const exportBenchmarkCsv = useCallback((): void => {
     const benchmarkRows = buildBenchmarkRows(messages);
@@ -1226,7 +1352,8 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
     const escapeHtml = (value: string): string => value.replace(/[&<>\"]/g, (char) =>
       ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[char] ?? char
     );
-    const html = `<!doctype html><html lang="id"><meta charset="utf-8"><title>Laporan Analisis Tabula</title><style>body{font:11pt Calibri,Arial,sans-serif;line-height:1.5}pre{white-space:pre-wrap;font:inherit}</style><h1>Laporan Analisis Tabula</h1><pre>${escapeHtml(report)}</pre></html>`;
+    const svgGallery = collectEmbeddedSvgGalleryHtml();
+    const html = `<!doctype html><html lang="id"><meta charset="utf-8"><title>Laporan Analisis Tabula</title><style>body{font:11pt Calibri,Arial,sans-serif;line-height:1.5}pre{white-space:pre-wrap;font:inherit}</style><h1>Laporan Analisis Tabula</h1>${svgGallery}<pre>${escapeHtml(report)}</pre></html>`;
     const blob = new Blob(['\ufeff', html], { type: 'application/msword;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
@@ -1236,7 +1363,7 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
     anchor.click();
     anchor.remove();
     URL.revokeObjectURL(url);
-  }, [ablationConfig, messages, uploadMetadata]);
+  }, [ablationConfig, collectEmbeddedSvgGalleryHtml, messages, uploadMetadata]);
 
   const deleteSession = useCallback(async (): Promise<void> => {
     benchmarkAbortRef.current = true;
@@ -1306,6 +1433,7 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
     setAblationConfig,
     uploadFile,
     loadSampleDataset,
+    runDefenseDemoTour,
     isCleaningTable,
     canUndoClean,
     lastCleanResult,
@@ -1314,6 +1442,7 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
     joinTablesInDb,
     removeTable,
     downloadTableCsv,
+    downloadTableParquet,
     downloadTableWithChartsExcel,
     downloadAllTablesExcel,
     sendMessage,

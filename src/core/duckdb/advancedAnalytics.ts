@@ -23,10 +23,13 @@ export interface AdvancedAnalyticsResult {
   anomalies: ColumnAnomalyInfo[];
 }
 
+export type SqlJoinType = 'INNER' | 'LEFT' | 'FULL';
+
 export interface JoinCandidate {
   leftTable: string;
   rightTable: string;
   joinCol: string;
+  rightJoinCol?: string;
 }
 
 export async function computeLocalCorrelationAndAnomalies(
@@ -48,7 +51,6 @@ export async function computeLocalCorrelationAndAnomalies(
   const correlations: CorrelationPair[] = [];
   const anomalies: ColumnAnomalyInfo[] = [];
 
-  // 1. Pairwise Pearson Correlation in 1 vectorized query
   if (numericCols.length >= 2) {
     const corrExprs: string[] = [];
     const pairs: Array<{ a: string; b: string; alias: string }> = [];
@@ -84,7 +86,6 @@ export async function computeLocalCorrelationAndAnomalies(
     }
   }
 
-  // 2. IQR Anomaly / Outlier detection in 1 vectorized query
   const outlierExprs: string[] = [];
   const boundsList: Array<{
     colName: string;
@@ -136,22 +137,27 @@ export function findJoinCandidates(schemas: TableSchema[]): JoinCandidate[] {
   if (schemas.length < 2) {
     return [];
   }
-  const left = schemas[0]!;
-  const right = schemas[1]!;
-  const rightColsMap = new Map<string, string>();
-  for (const c of right.columns) {
-    rightColsMap.set(c.name.toLowerCase(), c.name);
-  }
-
   const candidates: JoinCandidate[] = [];
-  for (const c of left.columns) {
-    const match = rightColsMap.get(c.name.toLowerCase());
-    if (match) {
-      candidates.push({
-        leftTable: left.tableName,
-        rightTable: right.tableName,
-        joinCol: c.name,
-      });
+  for (let i = 0; i < schemas.length; i += 1) {
+    for (let j = i + 1; j < schemas.length; j += 1) {
+      const left = schemas[i]!;
+      const right = schemas[j]!;
+      const rightColsMap = new Map<string, string>();
+      for (const c of right.columns) {
+        rightColsMap.set(c.name.toLowerCase(), c.name);
+      }
+
+      for (const c of left.columns) {
+        const match = rightColsMap.get(c.name.toLowerCase());
+        if (match) {
+          candidates.push({
+            leftTable: left.tableName,
+            rightTable: right.tableName,
+            joinCol: c.name,
+            rightJoinCol: match,
+          });
+        }
+      }
     }
   }
   return candidates;
@@ -161,20 +167,33 @@ export async function executeAutoJoinTables(
   session: DuckDBSession,
   leftTable: string,
   rightTable: string,
-  joinCol: string
+  joinCol: string,
+  options?: {
+    rightJoinCol?: string;
+    joinType?: SqlJoinType;
+  }
 ): Promise<string> {
+  const rightCol = options?.rightJoinCol?.trim() || joinCol;
+  const joinType: SqlJoinType = options?.joinType ?? 'INNER';
   const joinedName = `${leftTable}_gabung_${rightTable}`.slice(0, 48);
   const qJoined = quoteIdent(joinedName);
   const qLeft = quoteIdent(leftTable);
   const qRight = quoteIdent(rightTable);
-  const qCol = quoteIdent(joinCol);
+  const qLeftCol = quoteIdent(joinCol);
+  const qRightCol = quoteIdent(rightCol);
+
+  const joinKeyword =
+    joinType === 'LEFT' ? 'LEFT JOIN' : joinType === 'FULL' ? 'FULL OUTER JOIN' : 'INNER JOIN';
+
+  const sameColName = joinCol.toLowerCase() === rightCol.toLowerCase();
+  const selectRight = sameColName ? `r.* EXCLUDE (${qRightCol})` : 'r.*';
 
   await session.conn.query(`
     CREATE OR REPLACE TABLE ${qJoined} AS
-    SELECT l.*, r.* EXCLUDE (${qCol})
+    SELECT l.*, ${selectRight}
     FROM ${qLeft} l
-    INNER JOIN ${qRight} r
-      ON CAST(l.${qCol} AS VARCHAR) = CAST(r.${qCol} AS VARCHAR);
+    ${joinKeyword} ${qRight} r
+      ON CAST(l.${qLeftCol} AS VARCHAR) = CAST(r.${qRightCol} AS VARCHAR);
   `);
 
   clearProfileCache();

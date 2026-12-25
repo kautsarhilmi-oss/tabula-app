@@ -19,9 +19,9 @@ Seluruh berkas data pengguna (`.csv`, `.tsv`, `.xlsx`, `.xls`, `.parquet`, `.jso
 - **Pembersihan Data Atomik 1-Klik + *Undo*:**
   Menghapus baris duplikat dan mengisi sel kosong (`NULL`) menggunakan estimator tahan-pencilan (*median* untuk numerik, *modus* untuk kategori) disertai fitur *Rollback/Undo* instan di memori.
 - **Analitik Mendalam & Peramalan Lokal:**
-  Audit kualitas data & pagar pencilan Tukey ($1.5\times\text{IQR}$), matriks korelasi Pearson ($r$), uji hipotesis inferensial (*Welch's two-sample t-test*, *Cohen's d*, koreksi *Benjamini–Hochberg FDR*), *Pivot Table* interaktif, *Multi-File JOIN* otomatis, serta peramalan tren regresi linear lokal (`REGR_SLOPE` / `REGR_R2`).
-- **Visualisasi & Ekspor Multi-Format:**
-  Grafik SVG interaktif, pratinjau tabel terpaginasi, konsol eksekusi SQL langsung, serta ekspor ke **Buku Kerja Excel (`.xlsx` + Grafik)**, **CSV Bersih**, dan **Laporan PDF / Markdown**.
+  Audit kualitas data & pagar pencilan Tukey ($1.5\times\text{IQR}$), matriks korelasi Pearson ($r$), uji hipotesis inferensial (*Welch's two-sample t-test*, *Cohen's d*, koreksi *Benjamini–Hochberg FDR*), *Pivot Table* interaktif, *Guided Multi-Table JOIN Builder* (`INNER` / `LEFT` / `FULL OUTER`), serta peramalan tren regresi linear lokal (`REGR_SLOPE` / `REGR_R2`).
+- **Visualisasi, Persistensi Workspace & Ekspor Multi-Format:**
+  Grafik SVG interaktif, pratinjau tabel terpaginasi, konsol SQL + riwayat query agen, persistensi sesi & berkas lokal berbasis IndexedDB, *Mode Demo Sidang 1-Klik*, serta ekspor ke **Apache Parquet (`.parquet`)**, **Buku Kerja Excel (`.xlsx` + Audit + Grafik)**, **CSV Bersih**, dan **Laporan PDF / Word bergambar Grafik SVG**.
 
 ---
 
@@ -34,7 +34,7 @@ flowchart LR
     C -->|"Kueri SQL & Perkakas Analitik"| B
     C -->|"Draf Narasi Analisis"| D["3-Tier Numerical Verifier<br/>(Direct + Algebraic + Semantic)"]
     B -->|"Skalar Ground-Truth"| D
-    D -->|"Terverifikasi"| E["Tabel, Grafik Interaktif,<br/>Ekspor Excel / CSV / PDF"]
+    D -->|"Terverifikasi"| E["Tabel, Grafik Interaktif,<br/>Ekspor Parquet / Excel / CSV / PDF+SVG"]
 ```
 
 ---
@@ -51,7 +51,7 @@ npm run dev
 ```
 Aplikasi akan berjalan di `http://localhost:5173`.
 
-### Pengujian Unit & Verifikasi Build
+### Pengujian Unit, E2E, Benchmark & Verifikasi Build
 ```bash
 # Menjalankan seluruh unit test (Vitest)
 npm test
@@ -59,6 +59,13 @@ npm test
 # Pemeriksaan tipe TypeScript & build produksi
 npm run typecheck
 npm run build
+
+# Smoke test End-to-End di browser (Playwright)
+npm run test:e2e
+
+# Evaluasi empiris faithfulness & benchmark DuckDB
+npm run evaluate:faithfulness
+npm run benchmark
 ```
 
 ### Konfigurasi Kredensial AI (Opsional)

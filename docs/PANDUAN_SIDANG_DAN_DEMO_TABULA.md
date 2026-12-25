@@ -8,11 +8,16 @@
 
 Tujuan demo adalah membuat dosen penguji langsung melihat bahwa sistem ini **nyata, publik, cepat, menjaga privasi 100% di browser, dan bebas halusinasi angka** tanpa membuat mereka bingung dengan terlalu banyak tombol.
 
+### Opsi Cepat (1-Klik Anti-Panik): Tombol "Mode Demo Sidang"
+- Di halaman awal (atau di panel Audit/Trace kanan atas), tersedia tombol **"Mode Demo Sidang (3 Skenario)"**.
+- Sekali klik, sistem otomatis memuat dataset uji tesis (bila belum ada) dan menjalankan 3 skenario inti berurutan secara otomatis (Audit Kebersihan Data & PII Shield $\rightarrow$ Uji Hipotesis Welch + Benjamini–Hochberg FDR $\rightarrow$ Agregasi Segmen & Grafik Terverifikasi).
+- Jika browser sempat ter-refresh saat sidang, klik **"Pulihkan Sesi Terakhir"** untuk mengembalikan tabel (`.csv`, `.tsv`, `.xlsx`, `.parquet`, `.json`, `.ndjson` $\le 50\text{ MB}$) langsung dari penyimpanan lokal `IndexedDB` tanpa unggah ulang.
+
 ### Menit 1 — Pembukaan & Ingesti Lokal 0-Upload
 1. Buka **https://tabula.web.id** di layar proyektor.
 2. Sampaikan ke penguji:
    > *"Bapak/Ibu Penguji, sistem penelitian saya bernama **Tabula** dan sudah digelar secara publik di `tabula.web.id`. Berbeda dengan ChatGPT Data Analyst yang mengharuskan kita mengunggah seluruh file rahasia ke server luar, di Tabula seluruh pemrosesan database berjalan 100% di dalam RAM browser pengguna menggunakan WebAssembly (`DuckDB-WASM`)."*
-3. Klik **"Coba dengan Data Contoh"** (atau unggah `DATASET_UJI_LENGKAP_TESIS.xlsx` / `.csv` yang sengaja berisi kolom `email`, `customer_id`, **50 baris duplikat**, **80 sel kosong**, dan **outlier ekstrem**).
+3. Klik **"Coba dengan Data Contoh"** (atau unggah `DATASET_UJI_LENGKAP_TESIS.xlsx` / `.csv` / `.parquet` yang sengaja berisi kolom `email`, `customer_id`, **50 baris duplikat**, **80 sel kosong**, dan **outlier ekstrem**). Bila mengunggah lebih dari satu tabel, tunjukkan sekilas **Guided JOIN Builder** (`INNER` / `LEFT` / `FULL JOIN` lintas pasangan tabel).
 4. Tunjukkan tabel langsung terbuka dalam hitungan milidetik di browser.
 
 ### Menit 2 — Bukti Novelty 1 (Zero-Row Privacy & Deteksi Kualitas Data Jujur)
@@ -31,10 +36,10 @@ Tujuan demo adalah membuat dosen penguji langsung melihat bahwa sistem ini **nya
 1. Tunjukkan indikator verifikasi angka dan grafik perbandingan kategori yang langsung terbentuk.
 2. Jelaskan singkat:
    > *"Setiap angka yang ditulis LLM di layar ini—baik angka langsung dari SQL (Tier-1), angka hasil selisih antar-kelompok (Tier-2), maupun klaim kata 'signifikan / tidak signifikan' (Tier-3)—diaudit otomatis dalam `< 1 milidetik` terhadap hasil asli DuckDB. Kalau meleset di bawah 90%, sistem otomatis melakukan Closed-Loop Auto-Repair sebelum ditampilkan."*
-3. Klik **Unduh Excel (`.xlsx`)** untuk menunjukkan hasil data bersih + grafik siap dipakai pengguna umum.
+3. Tunjukkan kelengkapan ekspor profesional: **Unduh Excel (`.xlsx`)**, **Unduh Parquet (`.parquet`)**, serta **Cetak PDF + Grafik** / **Word (`.doc`)** yang otomatis menyertakan galeri grafik SVG tajam.
 
-### Menit 5 — Bukti Eksperimen Ilmiah (Mode Audit / Studi Ablasi)
-1. Tunjukkan sebentar bahwa eksperimen pada Bab 4 (Tabel Studi Ablasi S1–S5 dan Skalabilitas hingga **500.000 baris** yang dieksekusi dalam **42,9 ms**) diukur secara objektif dari telemetri sistem ini.
+### Menit 5 — Bukti Eksperimen Ilmiah Reprodusibel (Mode Audit / CLI Benchmark)
+1. Tunjukkan bahwa eksperimen pada Bab 4 (Tabel Studi Ablasi S1–S5, evaluasi faithfulness otomatis `npm run evaluate:faithfulness` pada `benchmark-results/faithfulness-evaluation.json` dengan rata-rata **93,4% faithfulness** pada sintesis lokal deterministik / **197 dari 217 klaim** terverifikasi dalam rata-rata **90 ms** & **0 baris mentah keluar**, serta skalabilitas hingga **500.000 baris** dalam **42,9 ms**) dapat direproduksi kapan saja lewat satu perintah CLI.
 
 ---
 

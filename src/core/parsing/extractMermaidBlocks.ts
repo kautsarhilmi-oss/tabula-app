@@ -174,6 +174,114 @@ export function parseMermaidChartToRows(code: string): ParsedMermaidChartData {
   return { title, chartType: 'Diagram', rows: [] };
 }
 
+export function renderChartSvgMarkup(code: string): string | null {
+  const parsed = parseMermaidChartToRows(code);
+  if (parsed.rows.length === 0) return null;
+
+  const esc = (s: string): string =>
+    s.replace(/[&<>"']/g, (ch) =>
+      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch] ?? ch
+    );
+
+  const palette = ['#2563eb', '#0d9488', '#4f46e5', '#d97706', '#e11d48', '#0284c7', '#16a34a', '#7c3aed'];
+  const rows = parsed.rows.slice(0, 12);
+  const svgW = 680;
+  const svgH = 290;
+  const padL = 60;
+  const padR = 24;
+  const padT = 46;
+  const padB = 56;
+  const plotW = svgW - padL - padR;
+  const plotH = svgH - padT - padB;
+  const maxAbs = Math.max(1, ...rows.map((r) => (Number.isFinite(r.Nilai) ? Math.abs(r.Nilai) : 0)));
+
+  if (parsed.chartType.toLowerCase().includes('pie')) {
+    const total = Math.max(0.0001, rows.reduce((acc, r) => acc + Math.max(0, r.Nilai), 0));
+    const cx = 175;
+    const cy = 165;
+    const outerR = 84;
+    const innerR = 42;
+    let startAngle = -Math.PI / 2;
+    const paths: string[] = [];
+    const legends: string[] = [];
+
+    rows.slice(0, 8).forEach((r, idx) => {
+      const val = Math.max(0, r.Nilai);
+      const angle = (val / total) * Math.PI * 2;
+      const endAngle = startAngle + angle;
+      const largeArc = angle > Math.PI ? 1 : 0;
+      const x1 = cx + outerR * Math.cos(startAngle);
+      const y1 = cy + outerR * Math.sin(startAngle);
+      const x2 = cx + outerR * Math.cos(endAngle);
+      const y2 = cy + outerR * Math.sin(endAngle);
+      const ix1 = cx + innerR * Math.cos(endAngle);
+      const iy1 = cy + innerR * Math.sin(endAngle);
+      const ix2 = cx + innerR * Math.cos(startAngle);
+      const iy2 = cy + innerR * Math.sin(startAngle);
+      startAngle = endAngle;
+      const color = palette[idx % palette.length]!;
+      const d =
+        rows.length === 1
+          ? `M ${cx} ${cy - outerR} A ${outerR} ${outerR} 0 1 1 ${cx - 0.01} ${cy - outerR} Z`
+          : `M ${x1.toFixed(1)} ${y1.toFixed(1)} A ${outerR} ${outerR} 0 ${largeArc} 1 ${x2.toFixed(1)} ${y2.toFixed(1)} L ${ix1.toFixed(1)} ${iy1.toFixed(1)} A ${innerR} ${innerR} 0 ${largeArc} 0 ${ix2.toFixed(1)} ${iy2.toFixed(1)} Z`;
+      paths.push(`<path d="${d}" fill="${color}" stroke="#ffffff" stroke-width="2" />`);
+      const ly = 68 + idx * 24;
+      legends.push(
+        `<rect x="310" y="${ly - 9}" width="11" height="11" rx="2" fill="${color}" />` +
+          `<text x="328" y="${ly}" fill="#334155" font-size="11.5" font-family="system-ui, sans-serif">${esc(r.Kategori.slice(0, 28))} — ${r.Nilai.toLocaleString()} (${r.Persentase_Pct}%)</text>`
+      );
+    });
+
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${svgW} ${svgH}" width="100%" style="max-width:680px;border:1px solid #e2e8f0;border-radius:8px;background:#ffffff;margin:10px 0"><text x="20" y="28" fill="#0f172a" font-size="13.5" font-weight="700" font-family="system-ui, sans-serif">${esc(parsed.title)}</text>${paths.join('')}${legends.join('')}</svg>`;
+  }
+
+  const stepX = plotW / Math.max(1, rows.length);
+  const barW = Math.min(48, Math.max(12, stepX * 0.56));
+  const isLine = parsed.chartType.toLowerCase().includes('line');
+
+  const grid = [0, 0.5, 1]
+    .map((t) => {
+      const y = padT + plotH - t * plotH;
+      const v = Number((maxAbs * t).toFixed(maxAbs >= 10 ? 0 : 2));
+      return `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${svgW - padR}" y2="${y.toFixed(1)}" stroke="#e2e8f0" ${t === 0 ? '' : 'stroke-dasharray="3 3"'} /><text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#64748b" font-size="10" font-family="system-ui, sans-serif">${v.toLocaleString()}</text>`;
+    })
+    .join('');
+
+  const points = rows.map((r, idx) => {
+    const cx = padL + stepX * idx + stepX / 2;
+    const ratio = Math.max(0, Math.min(1, Math.abs(r.Nilai) / maxAbs));
+    const cy = padT + plotH - ratio * plotH;
+    return { cx, cy, ratio, r, idx };
+  });
+
+  const shapes = isLine
+    ? `<path d="${points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.cx.toFixed(1)} ${p.cy.toFixed(1)}`).join(' ')}" fill="none" stroke="#2563eb" stroke-width="2.5" />` +
+      points
+        .map(
+          (p) =>
+            `<circle cx="${p.cx.toFixed(1)}" cy="${p.cy.toFixed(1)}" r="4" fill="#2563eb" /><text x="${p.cx.toFixed(1)}" y="${(p.cy - 8).toFixed(1)}" text-anchor="middle" fill="#334155" font-size="10" font-weight="600" font-family="system-ui, sans-serif">${p.r.Nilai.toLocaleString()}</text>`
+        )
+        .join('')
+    : points
+        .map((p) => {
+          const h = Math.max(3, p.ratio * plotH);
+          const x = p.cx - barW / 2;
+          const y = padT + plotH - h;
+          const color = palette[p.idx % palette.length]!;
+          return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="3" fill="${color}" /><text x="${p.cx.toFixed(1)}" y="${(y - 5).toFixed(1)}" text-anchor="middle" fill="#334155" font-size="10" font-weight="600" font-family="system-ui, sans-serif">${p.r.Nilai.toLocaleString()}</text>`;
+        })
+        .join('');
+
+  const labels = points
+    .map((p) => {
+      const lbl = p.r.Kategori.length > 13 ? `${p.r.Kategori.slice(0, 12)}…` : p.r.Kategori;
+      return `<text x="${p.cx.toFixed(1)}" y="${(padT + plotH + 18).toFixed(1)}" text-anchor="middle" fill="#334155" font-size="10.5" font-family="system-ui, sans-serif">${esc(lbl)}</text>`;
+    })
+    .join('');
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${svgW} ${svgH}" width="100%" style="max-width:680px;border:1px solid #e2e8f0;border-radius:8px;background:#ffffff;margin:10px 0"><text x="${padL}" y="26" fill="#0f172a" font-size="13.5" font-weight="700" font-family="system-ui, sans-serif">${esc(parsed.title)}</text>${grid}${shapes}${labels}</svg>`;
+}
+
 export function downloadChartRowsAsCsv(code: string): void {
   const parsed = parseMermaidChartToRows(code);
   if (parsed.rows.length === 0) return;

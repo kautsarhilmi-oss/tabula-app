@@ -8,6 +8,7 @@ export function SessionInfo(): React.ReactElement | null {
     tableSchemas,
     removeTable,
     downloadTableCsv,
+    downloadTableParquet,
     isStreaming,
   } = useSession();
 
@@ -73,7 +74,32 @@ export function SessionInfo(): React.ReactElement | null {
             cursor: isStreaming ? 'not-allowed' : 'pointer',
           }}
         >
-          Unduh CSV
+          CSV
+        </button>
+        <button
+          type="button"
+          disabled={isStreaming}
+          onClick={() => {
+            void downloadTableParquet();
+          }}
+          title="Unduh tabel sebagai Apache Parquet (.parquet)"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '1px 6px',
+            height: '18px',
+            borderRadius: '4px',
+            border: '1px solid var(--border-strong)',
+            backgroundColor: 'var(--bg-card)',
+            color: 'var(--text-primary)',
+            fontSize: '10.5px',
+            fontWeight: 500,
+            lineHeight: 1,
+            cursor: isStreaming ? 'not-allowed' : 'pointer',
+          }}
+        >
+          Parquet
         </button>
         <button
           type="button"

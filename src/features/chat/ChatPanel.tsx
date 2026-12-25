@@ -5,6 +5,7 @@ import {
   computeLocalCorrelationAndAnomalies,
   findJoinCandidates,
   type AdvancedAnalyticsResult,
+  type SqlJoinType,
 } from '../../core/duckdb/advancedAnalytics';
 import {
   runLocalLinearForecast,
@@ -16,7 +17,7 @@ import {
 } from '../../core/duckdb/quickChartAndForecast';
 import { downloadExcelWorkbook } from '../../core/parsing/extractMermaidBlocks';
 import { compareTablesByKey, runSQL } from '../../core/duckdb/runSQL';
-import type { RowObject } from '../../core/types';
+import type { RowObject, RunSqlArgs } from '../../core/types';
 import { useSession } from '../SessionProvider';
 import { ChatInput } from './ChatInput';
 import { MessageBubble } from './MessageBubble';
@@ -29,9 +30,11 @@ export function ChatPanel(): React.ReactElement {
   const {
     dbSession,
     messages,
+    traces,
     sendMessage,
     abortGeneration,
     isStreaming,
+    isRunningBenchmarkSuite,
     isDbReady,
     isUploading,
     tables,
@@ -40,6 +43,7 @@ export function ChatPanel(): React.ReactElement {
     appendUploadFile,
     importPublicCsv,
     loadSampleDataset,
+    runDefenseDemoTour,
     isCleaningTable,
     canUndoClean,
     lastCleanResult,
@@ -47,6 +51,7 @@ export function ChatPanel(): React.ReactElement {
     undoAutoCleanTable,
     joinTablesInDb,
     downloadTableCsv,
+    downloadTableParquet,
     downloadTableWithChartsExcel,
     sessionNotes,
     setSessionNotes,
@@ -67,6 +72,13 @@ export function ChatPanel(): React.ReactElement {
   const [advancedData, setAdvancedData] = useState<AdvancedAnalyticsResult | null>(null);
   const [columnSearch, setColumnSearch] = useState<string>('');
 
+  // Guided Multi-Table JOIN Builder state
+  const [joinLeftTable, setJoinLeftTable] = useState<string>('');
+  const [joinRightTable, setJoinRightTable] = useState<string>('');
+  const [joinLeftCol, setJoinLeftCol] = useState<string>('');
+  const [joinRightCol, setJoinRightCol] = useState<string>('');
+  const [joinType, setJoinType] = useState<SqlJoinType>('INNER');
+
   // Direct SQL Console state (for DBA / Data Engineer)
   const [sqlInput, setSqlInput] = useState<string>('');
   const [sqlOutputRows, setSqlOutputRows] = useState<RowObject[]>([]);
@@ -74,6 +86,7 @@ export function ChatPanel(): React.ReactElement {
   const [sqlExecMs, setSqlExecMs] = useState<number | null>(null);
   const [sqlErrorMsg, setSqlErrorMsg] = useState<string | null>(null);
   const [isRunningSql, setIsRunningSql] = useState<boolean>(false);
+  const [manualSqlHistory, setManualSqlHistory] = useState<string[]>([]);
 
   // Quick Chart Builder, Pivot Table & Local Forecasting state (Zero-LLM)
   const [quickToolTab, setQuickToolTab] = useState<'chart' | 'pivot' | 'forecast'>('chart');
@@ -132,12 +145,12 @@ export function ChatPanel(): React.ReactElement {
 
   const restoreLocalWorkspace = useCallback(async (): Promise<void> => {
     const restored = await restoreSession();
-    setRestoreNotice(restored ? 'Riwayat dan catatan dipulihkan. Berkas dari File System juga dimuat jika izin browser masih aktif.' : 'Belum ada riwayat sesi tersimpan pada perangkat ini.');
+    setRestoreNotice(restored ? 'Riwayat, catatan, dan berkas tersimpan di IndexedDB berhasil dipulihkan ke sesi lokal.' : 'Belum ada riwayat sesi tersimpan pada perangkat ini.');
   }, [restoreSession]);
 
   const pickRecoverableFile = useCallback(async (): Promise<void> => {
     const picker = (window as Window & { showOpenFilePicker?: (options?: unknown) => Promise<FileSystemFileHandle[]> }).showOpenFilePicker;
-    if (!picker) { setRestoreNotice('Pemulihan berkas setelah tab ditutup memerlukan Chrome atau Edge yang mendukung File System Access.'); return; }
+    if (!picker) { setRestoreNotice('Pemulihan via File System Access memerlukan Chrome/Edge, namun berkas unggahan biasa sudah otomatis disimpan di IndexedDB.'); return; }
     try {
       const [handle] = await picker({ multiple: false });
       if (!handle) return;
@@ -152,6 +165,69 @@ export function ChatPanel(): React.ReactElement {
     () => findJoinCandidates(tableSchemas),
     [tableSchemas]
   );
+
+  useEffect(() => {
+    if (tableSchemas.length < 2) return;
+    const firstCandidate = joinCandidates[0];
+    const defaultLeft = firstCandidate?.leftTable ?? tableSchemas[0]!.tableName;
+    const defaultRight = firstCandidate?.rightTable ?? tableSchemas[1]!.tableName;
+    setJoinLeftTable((prev) =>
+      prev && tableSchemas.some((s) => s.tableName === prev) ? prev : defaultLeft
+    );
+    setJoinRightTable((prev) =>
+      prev && tableSchemas.some((s) => s.tableName === prev) && prev !== defaultLeft
+        ? prev
+        : defaultRight
+    );
+  }, [joinCandidates, tableSchemas]);
+
+  useEffect(() => {
+    const leftSchema = tableSchemas.find((s) => s.tableName === joinLeftTable);
+    const rightSchema = tableSchemas.find((s) => s.tableName === joinRightTable);
+    if (!leftSchema || !rightSchema) return;
+    const matched = joinCandidates.find(
+      (c) =>
+        (c.leftTable === leftSchema.tableName && c.rightTable === rightSchema.tableName) ||
+        (c.leftTable === rightSchema.tableName && c.rightTable === leftSchema.tableName)
+    );
+    setJoinLeftCol((prev) =>
+      prev && leftSchema.columns.some((c) => c.name === prev)
+        ? prev
+        : matched?.leftTable === leftSchema.tableName
+          ? matched.joinCol
+          : (matched?.rightJoinCol ?? leftSchema.columns[0]?.name ?? '')
+    );
+    setJoinRightCol((prev) =>
+      prev && rightSchema.columns.some((c) => c.name === prev)
+        ? prev
+        : matched?.rightTable === rightSchema.tableName
+          ? (matched.rightJoinCol ?? matched.joinCol)
+          : (matched?.joinCol ?? rightSchema.columns[0]?.name ?? '')
+    );
+  }, [joinCandidates, joinLeftTable, joinRightTable, tableSchemas]);
+
+  const sqlQueryHistory = useMemo(() => {
+    const seen = new Set<string>();
+    const items: Array<{ sql: string; source: 'Agent' | 'Manual'; durationMs?: number }> = [];
+    for (const sql of manualSqlHistory) {
+      const trimmed = sql.trim();
+      if (trimmed && !seen.has(trimmed)) {
+        seen.add(trimmed);
+        items.push({ sql: trimmed, source: 'Manual' });
+      }
+    }
+    for (let i = traces.length - 1; i >= 0; i -= 1) {
+      const tr = traces[i]!;
+      if (tr.toolName === 'run_sql') {
+        const sql = ((tr.args as RunSqlArgs)?.sql ?? '').trim();
+        if (sql && !seen.has(sql)) {
+          seen.add(sql);
+          items.push({ sql, source: 'Agent', durationMs: tr.durationMs });
+        }
+      }
+    }
+    return items.slice(0, 12);
+  }, [manualSqlHistory, traces]);
 
   const publicCatalog = useMemo(
     () =>
@@ -2198,7 +2274,26 @@ export function ChatPanel(): React.ReactElement {
                             cursor: 'pointer',
                           }}
                         >
-                          Unduh Data Mentah (.csv)
+                          Unduh Data (.csv)
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void downloadTableParquet(intelligenceBrief.tableName);
+                          }}
+                          style={{
+                            padding: '5px 10px',
+                            borderRadius: '6px',
+                            border: '1px solid var(--border-strong)',
+                            backgroundColor: 'var(--bg-card)',
+                            color: 'var(--text-secondary)',
+                            fontSize: '11.5px',
+                            fontWeight: 500,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          Unduh Data (.parquet)
                         </button>
 
                         <button
@@ -2229,7 +2324,7 @@ export function ChatPanel(): React.ReactElement {
                 </div>
               )}
 
-              {/* Advanced Analytics: Correlation Matrix, IQR Anomalies & Multi-Table JOIN */}
+              {/* Advanced Analytics: Correlation Matrix, IQR Anomalies & Guided Multi-Table JOIN Builder */}
               {showAdvancedAnalytics && primarySchema && (
                 <div
                   style={{
@@ -2241,7 +2336,7 @@ export function ChatPanel(): React.ReactElement {
                     gap: '10px',
                   }}
                 >
-                  {joinCandidates.length > 0 && (
+                  {tableSchemas.length >= 2 && (
                     <div
                       style={{
                         padding: '10px 12px',
@@ -2249,38 +2344,163 @@ export function ChatPanel(): React.ReactElement {
                         backgroundColor: 'var(--badge-blue-bg)',
                         border: '1px solid var(--border-light)',
                         display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        flexWrap: 'wrap',
+                        flexDirection: 'column',
                         gap: '8px',
                       }}
                     >
-                      <div style={{ fontSize: '12px', color: 'var(--badge-blue-text)' }}>
-                        <strong>Gabung 2 Tabel Terdeteksi:</strong>{' '}
-                        <code>{joinCandidates[0]!.leftTable}</code> &{' '}
-                        <code>{joinCandidates[0]!.rightTable}</code> memiliki kolom kunci sama (
-                        <code>{joinCandidates[0]!.joinCol}</code>).
-                      </div>
-                      <button
-                        type="button"
-                        disabled={isCleaningTable}
-                        onClick={() => {
-                          const c = joinCandidates[0]!;
-                          void joinTablesInDb(c.leftTable, c.rightTable, c.joinCol);
-                        }}
+                      <div
                         style={{
-                          padding: '5px 12px',
-                          borderRadius: '6px',
-                          border: '1px solid #2563eb',
-                          backgroundColor: '#2563eb',
-                          color: '#ffffff',
-                          fontSize: '11.5px',
-                          fontWeight: 600,
-                          cursor: isCleaningTable ? 'not-allowed' : 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          flexWrap: 'wrap',
+                          gap: '8px',
                         }}
                       >
-                        {isCleaningTable ? 'Menggabungkan...' : 'Gabung Tabel Otomatis'}
-                      </button>
+                        <div style={{ fontSize: '12px', color: 'var(--badge-blue-text)' }}>
+                          <strong>Multi-Table JOIN Builder:</strong>{' '}
+                          {joinCandidates.length > 0
+                            ? `${joinCandidates.length} pasangan kolom kunci otomatis terdeteksi (mis. ${joinCandidates[0]!.leftTable}.${joinCandidates[0]!.joinCol}).`
+                            : 'Pilih dua tabel dan kolom kunci penghubung untuk digabungkan.'}
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                        <select
+                          aria-label="Tabel kiri JOIN"
+                          value={joinLeftTable}
+                          onChange={(e) => setJoinLeftTable(e.target.value)}
+                          style={{
+                            padding: '4px 8px',
+                            borderRadius: '6px',
+                            border: '1px solid var(--border-strong)',
+                            backgroundColor: 'var(--bg-card)',
+                            color: 'var(--text-primary)',
+                            fontSize: '11.5px',
+                          }}
+                        >
+                          {tableSchemas.map((s) => (
+                            <option key={s.tableName} value={s.tableName}>
+                              Kiri: {s.tableName}
+                            </option>
+                          ))}
+                        </select>
+
+                        <select
+                          aria-label="Kolom kunci kiri JOIN"
+                          value={joinLeftCol}
+                          onChange={(e) => setJoinLeftCol(e.target.value)}
+                          style={{
+                            padding: '4px 8px',
+                            borderRadius: '6px',
+                            border: '1px solid var(--border-strong)',
+                            backgroundColor: 'var(--bg-card)',
+                            color: 'var(--text-primary)',
+                            fontSize: '11.5px',
+                          }}
+                        >
+                          {(
+                            tableSchemas.find((s) => s.tableName === joinLeftTable)?.columns ?? []
+                          ).map((c) => (
+                            <option key={c.name} value={c.name}>
+                              .{c.name}
+                            </option>
+                          ))}
+                        </select>
+
+                        <select
+                          aria-label="Tipe SQL JOIN"
+                          value={joinType}
+                          onChange={(e) => setJoinType(e.target.value as SqlJoinType)}
+                          style={{
+                            padding: '4px 8px',
+                            borderRadius: '6px',
+                            border: '1px solid var(--border-strong)',
+                            backgroundColor: 'var(--bg-card)',
+                            color: 'var(--text-primary)',
+                            fontSize: '11.5px',
+                            fontWeight: 600,
+                          }}
+                        >
+                          <option value="INNER">INNER JOIN</option>
+                          <option value="LEFT">LEFT JOIN</option>
+                          <option value="FULL">FULL OUTER JOIN</option>
+                        </select>
+
+                        <select
+                          aria-label="Tabel kanan JOIN"
+                          value={joinRightTable}
+                          onChange={(e) => setJoinRightTable(e.target.value)}
+                          style={{
+                            padding: '4px 8px',
+                            borderRadius: '6px',
+                            border: '1px solid var(--border-strong)',
+                            backgroundColor: 'var(--bg-card)',
+                            color: 'var(--text-primary)',
+                            fontSize: '11.5px',
+                          }}
+                        >
+                          {tableSchemas.map((s) => (
+                            <option key={s.tableName} value={s.tableName}>
+                              Kanan: {s.tableName}
+                            </option>
+                          ))}
+                        </select>
+
+                        <select
+                          aria-label="Kolom kunci kanan JOIN"
+                          value={joinRightCol}
+                          onChange={(e) => setJoinRightCol(e.target.value)}
+                          style={{
+                            padding: '4px 8px',
+                            borderRadius: '6px',
+                            border: '1px solid var(--border-strong)',
+                            backgroundColor: 'var(--bg-card)',
+                            color: 'var(--text-primary)',
+                            fontSize: '11.5px',
+                          }}
+                        >
+                          {(
+                            tableSchemas.find((s) => s.tableName === joinRightTable)?.columns ?? []
+                          ).map((c) => (
+                            <option key={c.name} value={c.name}>
+                              .{c.name}
+                            </option>
+                          ))}
+                        </select>
+
+                        <button
+                          type="button"
+                          disabled={
+                            isCleaningTable ||
+                            !joinLeftTable ||
+                            !joinRightTable ||
+                            !joinLeftCol ||
+                            !joinRightCol
+                          }
+                          onClick={() => {
+                            void joinTablesInDb(
+                              joinLeftTable,
+                              joinRightTable,
+                              joinLeftCol,
+                              joinRightCol,
+                              joinType
+                            );
+                          }}
+                          style={{
+                            padding: '5px 12px',
+                            borderRadius: '6px',
+                            border: '1px solid #2563eb',
+                            backgroundColor: '#2563eb',
+                            color: '#ffffff',
+                            fontSize: '11.5px',
+                            fontWeight: 600,
+                            cursor: isCleaningTable ? 'not-allowed' : 'pointer',
+                          }}
+                        >
+                          {isCleaningTable ? 'Menggabungkan...' : 'Gabung Tabel'}
+                        </button>
+                      </div>
                     </div>
                   )}
 
@@ -2384,7 +2604,7 @@ export function ChatPanel(): React.ReactElement {
                 </div>
               )}
 
-              {/* Direct SQL Console (for DBA / Data Engineer) */}
+              {/* Direct SQL Console & Agent SQL History (for DBA / Data Engineer / Auditability) */}
               {showSqlConsole && primarySchema && (
                 <div
                   style={{
@@ -2404,7 +2624,7 @@ export function ChatPanel(): React.ReactElement {
                     }}
                   >
                     <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-primary)' }}>
-                      Konsol SQL Langsung (DuckDB)
+                      Konsol SQL Langsung & Riwayat Query Agent (DuckDB)
                     </span>
                     {sqlExecMs !== null && !sqlErrorMsg && (
                       <span style={{ fontSize: '11px', color: 'var(--badge-green-text)' }}>
@@ -2412,6 +2632,47 @@ export function ChatPanel(): React.ReactElement {
                       </span>
                     )}
                   </div>
+
+                  {sqlQueryHistory.length > 0 && (
+                    <div
+                      style={{
+                        marginBottom: '8px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '4px',
+                      }}
+                    >
+                      <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                        Riwayat Query Terakhir (klik untuk memuat & mengedit):
+                      </span>
+                      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                        {sqlQueryHistory.slice(0, 6).map((item, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => setSqlInput(item.sql)}
+                            title={item.sql}
+                            style={{
+                              maxWidth: '280px',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                              padding: '3px 8px',
+                              borderRadius: '5px',
+                              border: '1px solid var(--border-light)',
+                              backgroundColor: 'var(--bg-muted)',
+                              color: 'var(--text-secondary)',
+                              fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                              fontSize: '10.5px',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            [{item.source}] {item.sql.replace(/\s+/g, ' ')}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   <div style={{ display: 'flex', gap: '8px', alignItems: 'flex-start', flexWrap: 'wrap' }}>
                     <textarea
@@ -2438,10 +2699,11 @@ export function ChatPanel(): React.ReactElement {
                       disabled={isRunningSql || !dbSession || !sqlInput.trim()}
                       onClick={() => {
                         if (!dbSession || !sqlInput.trim()) return;
+                        const queryToRun = sqlInput.trim();
                         setIsRunningSql(true);
                         setSqlErrorMsg(null);
                         const t0 = performance.now();
-                        runSQL(dbSession, sqlInput)
+                        runSQL(dbSession, queryToRun)
                           .then((res) => {
                             const sliced = res.rows.slice(0, 50);
                             setSqlOutputRows(sliced);
@@ -2449,6 +2711,10 @@ export function ChatPanel(): React.ReactElement {
                               sliced[0] ? Object.keys(sliced[0]) : []
                             );
                             setSqlExecMs(Math.round(performance.now() - t0));
+                            setManualSqlHistory((prev) => [
+                              queryToRun,
+                              ...prev.filter((q) => q !== queryToRun),
+                            ].slice(0, 10));
                           })
                           .catch((err: unknown) => {
                             setSqlErrorMsg(err instanceof Error ? err.message : String(err));
@@ -3073,7 +3339,63 @@ export function ChatPanel(): React.ReactElement {
                     >
                       Coba dengan Data Contoh
                     </button>
+
+                    <button
+                      type="button"
+                      disabled={!isDbReady || isUploading || isStreaming || isRunningBenchmarkSuite}
+                      onClick={() => {
+                        void runDefenseDemoTour();
+                      }}
+                      style={{
+                        padding: '8px 16px',
+                        borderRadius: '7px',
+                        border: '1px solid #0d9488',
+                        backgroundColor: '#0d9488',
+                        color: '#ffffff',
+                        fontSize: '12.5px',
+                        fontWeight: 600,
+                        cursor:
+                          !isDbReady || isUploading || isStreaming || isRunningBenchmarkSuite
+                            ? 'not-allowed'
+                            : 'pointer',
+                        opacity:
+                          !isDbReady || isUploading || isStreaming || isRunningBenchmarkSuite
+                            ? 0.65
+                            : 1,
+                      }}
+                      title="Jalankan otomatis 3 skenario inti: Audit Kualitas, Uji Hipotesis Welch t-test, dan Korelasi Eksekutif"
+                    >
+                      Mode Demo Sidang (3 Skenario)
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={!isDbReady || isUploading}
+                      onClick={() => {
+                        void restoreLocalWorkspace();
+                      }}
+                      style={{
+                        padding: '8px 14px',
+                        borderRadius: '7px',
+                        border: '1px solid var(--border-strong)',
+                        backgroundColor: 'var(--bg-card)',
+                        color: 'var(--text-secondary)',
+                        fontSize: '12px',
+                        fontWeight: 500,
+                        cursor:
+                          !isDbReady || isUploading ? 'not-allowed' : 'pointer',
+                        opacity: !isDbReady || isUploading ? 0.65 : 1,
+                      }}
+                      title="Pulihkan tabel dan riwayat sesi terakhir dari penyimpanan lokal browser (IndexedDB)"
+                    >
+                      Pulihkan Sesi Terakhir
+                    </button>
                   </div>
+                  {restoreNotice && (
+                    <div style={{ marginTop: '8px', fontSize: '11.5px', color: 'var(--badge-blue-text)' }}>
+                      {restoreNotice}
+                    </div>
+                  )}
 
                   <div
                     style={{

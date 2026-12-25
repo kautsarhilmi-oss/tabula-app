@@ -2,6 +2,7 @@ import React, { Suspense, useMemo } from 'react';
 import { extractMermaidBlocks } from '../../core/parsing/extractMermaidBlocks';
 import { extractTableBlocks } from '../../core/parsing/extractTableBlocks';
 import type { MessageSegment } from '../../core/types';
+import { ErrorBoundary } from '../ErrorBoundary';
 import { DataTable } from '../render/DataTable';
 import { MarkdownText } from '../render/MarkdownText';
 import { MermaidFallback } from '../render/MermaidFallback';
@@ -223,14 +224,18 @@ export function MessageRenderer({ content }: MessageRendererProps): React.ReactE
       {segments.map((seg, idx) => {
         if (seg.type === 'mermaid') {
           return (
-            <Suspense key={idx} fallback={<MermaidFallback />}>
-              <LazyMermaidBlock code={seg.code} />
-            </Suspense>
+            <ErrorBoundary key={idx} compact fallbackTitle="Gagal Merender Grafik">
+              <Suspense fallback={<MermaidFallback />}>
+                <LazyMermaidBlock code={seg.code} />
+              </Suspense>
+            </ErrorBoundary>
           );
         }
         if (seg.type === 'table') {
           return (
-            <DataTable key={idx} rows={seg.rows} parseError={seg.parseError} />
+            <ErrorBoundary key={idx} compact fallbackTitle="Gagal Merender Tabel">
+              <DataTable rows={seg.rows} parseError={seg.parseError} />
+            </ErrorBoundary>
           );
         }
         return <MarkdownText key={idx} content={seg.content} />;

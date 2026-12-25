@@ -1,6 +1,7 @@
 import { explainSQL } from '../duckdb/explainSQL';
 import { ingestCSV, quoteIdent } from '../duckdb/ingestCSV';
 import { ingestExcel } from '../duckdb/ingestExcel';
+import { ingestStructuredFile } from '../duckdb/ingestStructured';
 import { getRememberedFilesInMemory } from '../duckdb/initDuckDB';
 import { listTables } from '../duckdb/listTables';
 import { runSQL } from '../duckdb/runSQL';
@@ -43,10 +44,17 @@ async function ensureTablesPresent(session: DuckDBSession): Promise<void> {
   const remembered = getRememberedFilesInMemory();
   for (const file of remembered) {
     const lower = file.name.toLowerCase();
-    if (lower.endsWith('.csv')) {
+    if (lower.endsWith('.csv') || lower.endsWith('.tsv')) {
       await ingestCSV(session, file);
     } else if (lower.endsWith('.xlsx') || lower.endsWith('.xls')) {
       await ingestExcel(session, file);
+    } else if (
+      lower.endsWith('.parquet') ||
+      lower.endsWith('.json') ||
+      lower.endsWith('.jsonl') ||
+      lower.endsWith('.ndjson')
+    ) {
+      await ingestStructuredFile(session, file);
     }
   }
 }
