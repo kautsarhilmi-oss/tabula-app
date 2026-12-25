@@ -61,7 +61,7 @@ Jalankan perintah berikut di terminal untuk memverifikasi seluruh komponen secar
 
 ```bash
 npm run typecheck              # Pemeriksaan tipe TypeScript ketat
-npm test                       # 32 Unit & Integration tests (Vitest + DuckDB-WASM)
+npm test                       # 33 Unit & Integration tests (Vitest + DuckDB-WASM)
 npm run build                  # Build produksi Vite
 npm run evaluate:faithfulness  # Benchmark L1-L5 -> benchmark-results/faithfulness-evaluation.json
 npm run benchmark              # Benchmark skalabilitas DuckDB-WASM hingga 500.000 baris

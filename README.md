@@ -39,6 +39,17 @@ flowchart LR
 
 ---
 
+## Ringkasan Hasil Evaluasi Empiris
+
+| Dimensi Evaluasi | Hasil Terukur | Artefak / Skrip Reproduksi |
+| :--- | :--- | :--- |
+| **Zero-Row Privacy & PII Redaction** | **0 baris mentah keluar**; **PRR 99,14% – 99,998%** (hingga 500.000 baris) | `src/core/profiling/noveltyProfilingAndStats.test.ts` |
+| **Numerical Faithfulness (L1–L5 CLI)** | **99,6% terverifikasi** (`236 / 237` klaim angka, **0 kontradiksi semantik**) | `npm run evaluate:faithfulness` → `benchmark-results/faithfulness-evaluation.json` |
+| **Skalabilitas DuckDB-WASM (500k Baris)** | **42,9 ms** ekstraksi vektor kuartil/korelasi; **< 1 ms** verifikator 3-Tier | `npm run benchmark` → `benchmark-results/` |
+| **Jaminan Kualitas & Keamanan** | **33 unit/integration test**, **Playwright Chromium E2E**, **0 npm vulnerabilities** | `npm test` & `npm run test:e2e` (`.github/workflows/ci.yml`) |
+
+---
+
 ## Menjalankan Secara Lokal
 
 ### Prasyarat

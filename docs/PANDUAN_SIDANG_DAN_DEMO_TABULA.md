@@ -39,7 +39,7 @@ Tujuan demo adalah membuat dosen penguji langsung melihat bahwa sistem ini **nya
 3. Tunjukkan kelengkapan ekspor profesional: **Unduh Excel (`.xlsx`)**, **Unduh Parquet (`.parquet`)**, serta **Cetak PDF + Grafik** / **Word (`.doc`)** yang otomatis menyertakan galeri grafik SVG tajam.
 
 ### Menit 5 — Bukti Eksperimen Ilmiah Reprodusibel (Mode Audit / CLI Benchmark)
-1. Tunjukkan bahwa eksperimen pada Bab 4 (Tabel Studi Ablasi S1–S5, evaluasi faithfulness otomatis `npm run evaluate:faithfulness` pada `benchmark-results/faithfulness-evaluation.json` dengan rata-rata **93,4% faithfulness** pada sintesis lokal deterministik / **197 dari 217 klaim** terverifikasi dalam rata-rata **90 ms** & **0 baris mentah keluar**, serta skalabilitas hingga **500.000 baris** dalam **42,9 ms**) dapat direproduksi kapan saja lewat satu perintah CLI.
+1. Tunjukkan bahwa eksperimen pada Bab 4 (Tabel Studi Ablasi S1–S5, evaluasi faithfulness otomatis `npm run evaluate:faithfulness` pada `benchmark-results/faithfulness-evaluation.json` dengan rata-rata **99,6% faithfulness** pada sintesis lokal deterministik L1–L5 / **236 dari 237 klaim** terverifikasi, **0 kontradiksi semantik**, dalam rata-rata **107 ms** & **0 baris mentah keluar**, serta skalabilitas hingga **500.000 baris** dalam **42,9 ms**) dapat direproduksi kapan saja lewat satu perintah CLI.
 
 ---
 

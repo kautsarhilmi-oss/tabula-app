@@ -482,7 +482,7 @@ Feel free to ask anything—for example:
   // (Never hijack full analytical pillars like Model Prediksi ML, Audit Kualitas, Uji Hipotesis, Korelasi, or Rekapitulasi!)
   // ============================================================================
   const isAnalyticalPillarRequest =
-    /\b(model prediksi|algoritma|matriks pemilihan|simulasikan segmentasi|xgboost|random forest|catboost|feature importance|uji hipotesis|welch|t-test|cohen|audit kualitas|kebersihan data|hygiene|outlier|korelasi|pearson|faktor penentu|paling kuat memengaruhi|rekapitulasi|ringkasan eksekutif)\b/i.test(
+    /\b(model prediksi|algoritma|matriks pemilihan|simulasikan segmentasi|xgboost|random forest|catboost|feature importance|uji hipotesis|hipotesis statistik|test_hypothesis|welch|t-test|benjamini|cohen|audit kualitas|audit_data_quality|kebersihan data|hygiene|outlier|korelasi|analyze_correlations|pearson|simpson|faktor penentu|paling kuat memengaruhi|rekapitulasi|ringkasan eksekutif)\b/i.test(
       promptLower
     );
 
@@ -699,8 +699,9 @@ Across **${schema.rowCount.toLocaleString()} records** in **\`${tableName}\`**, 
   // INTENT 0C: SHOW SPECIFIC ROWS / TOP N / BOTTOM N / FILTERING
   // ============================================================================
   if (
+    !isAnalyticalPillarRequest &&
     !/\b(rekapitulasi|ringkasan eksekutif|prioritas teratas|manajer|bod)\b/i.test(promptLower) &&
-    /\b(tampilkan \d+|lihat \d+|cari \d+|top \d+|bottom \d+|10 nilai|10 baris|10 data|5 data|sample|contoh data|baris data|paling lama|paling jauh|paling tinggi|paling rendah|paling tua|paling muda|tertinggi|terendah|terlama|terjauh|daftar penumpang|siapa saja)\b/i.test(
+    /\b(tampilkan \d+|lihat \d+|cari \d+|top \d+|bottom \d+|10 nilai|10 baris|10 data|5 data|sample data|sample rows|sample baris|contoh data|baris data|paling lama|paling jauh|paling tinggi|paling rendah|paling tua|paling muda|tertinggi|terendah|terlama|terjauh|daftar penumpang|siapa saja)\b/i.test(
       promptLower
     )
   ) {
@@ -782,15 +783,16 @@ ${JSON.stringify(sqlResult.rows, null, 2)}
   // - "tambahkan kolom kategori_satisfaction dan status_satisfaction ke tabel submission_4"
   // ============================================================================
   if (
-    (/(tambah|tambahkan|menambahkan|ditambahkan|penambahan|nambah|nambahin|buat|buatkan|membuat|dibuat|bikin|masukkan|add|create|alter|insert)/i.test(
+    !isAnalyticalPillarRequest &&
+    ((/(tambah|tambahkan|menambahkan|ditambahkan|penambahan|nambah|nambahin|buat|buatkan|membuat|dibuat|bikin|masukkan|add|create|alter|insert)/i.test(
       promptLower
     ) &&
       /\b(tabel|table|kolom|column|columns|field|fitur|feature|waktu|tanggal|jam|shift|kategori|status|selisih|semua)\b/i.test(
         promptLower
       )) ||
-    /\b(kolom apa|tabel apa|tambah kolom|menambahkan kolom|saran kolom|ide kolom|masukan.*tabel|masukan.*table|masukan.*kolom|tabel waktu|kolom waktu|table waktu|time table|time column)\b/i.test(
-      promptLower
-    )
+      /\b(kolom apa|tabel apa|tambah kolom|menambahkan kolom|saran kolom|ide kolom|masukan.*tabel|masukan.*table|masukan.*kolom|tabel waktu|kolom waktu|table waktu|time table|time column)\b/i.test(
+        promptLower
+      ))
   ) {
     const primaryNum = numericCols[0] ?? cols[cols.length - 1] ?? cols[0];
     const numColName = primaryNum?.name ?? 'nilai';

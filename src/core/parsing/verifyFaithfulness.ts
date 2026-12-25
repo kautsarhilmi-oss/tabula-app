@@ -82,6 +82,40 @@ export function collectGroundTruthNumbers(
           `${stepTag}: ${tbl.tableName}.completeColumns`
         );
 
+        const numericSkewCols = tbl.columns.filter(
+          (c) =>
+            c.mean !== null &&
+            typeof c.skewness === 'number' &&
+            Number.isFinite(c.skewness)
+        );
+        if (numericSkewCols.length > 0) {
+          const avgAllSkew =
+            numericSkewCols.reduce((acc, c) => acc + Math.abs(Number(c.skewness ?? 0)), 0) /
+            numericSkewCols.length;
+          addScalarToTruth(
+            entries,
+            Number(avgAllSkew.toFixed(3)),
+            `${stepTag}: ${tbl.tableName}.meanAbsSkewness`
+          );
+
+          const nonIdSkewCols = numericSkewCols.filter(
+            (c) =>
+              c.name.toLowerCase() !== 'id' &&
+              !c.name.toLowerCase().endsWith('_id') &&
+              !c.name.toLowerCase().startsWith('unnamed')
+          );
+          if (nonIdSkewCols.length > 0) {
+            const avgNonIdSkew =
+              nonIdSkewCols.reduce((acc, c) => acc + Math.abs(Number(c.skewness ?? 0)), 0) /
+              nonIdSkewCols.length;
+            addScalarToTruth(
+              entries,
+              Number(avgNonIdSkew.toFixed(3)),
+              `${stepTag}: ${tbl.tableName}.meanAbsSkewnessNonId`
+            );
+          }
+        }
+
         for (const col of tbl.columns) {
           const prefix = `${stepTag}: ${col.name}`;
           addScalarToTruth(entries, col.nullCount, `${prefix}.nullCount`);
@@ -99,6 +133,13 @@ export function collectGroundTruthNumbers(
           addScalarToTruth(entries, col.min, `${prefix}.min`);
           addScalarToTruth(entries, col.max, `${prefix}.max`);
           addScalarToTruth(entries, col.skewness ?? null, `${prefix}.skewness`);
+          if (typeof col.skewness === 'number' && Number.isFinite(col.skewness)) {
+            addScalarToTruth(
+              entries,
+              Math.abs(col.skewness),
+              `${prefix}.|skewness|`
+            );
+          }
           addScalarToTruth(entries, col.iqr ?? null, `${prefix}.iqr`);
           addScalarToTruth(
             entries,
@@ -185,6 +226,12 @@ export function collectGroundTruthNumbers(
           item.spearmanRhoApprox,
           `${prefix}.spearmanRhoApprox`
         );
+        if (item.confoundingNote) {
+          const subgroupNums = item.confoundingNote.match(/-?\d+\.\d+/g) ?? [];
+          for (const sg of subgroupNums) {
+            addScalarToTruth(entries, Number(sg), `${prefix}.subgroupR`);
+          }
+        }
       }
     } else if (raw.kind === 'test_hypothesis') {
       addScalarToTruth(
@@ -326,12 +373,13 @@ export function verifyFaithfulness(
 
   const cleanedText = responseContent
     .replace(/```suggestions[\s\S]*?(?:```|$)/gi, '')
-    .replace(/```sql[\s\S]*?```/gi, '')
+    .replace(/```(?:sql|python|py|r|bash|sh|javascript|js|typescript|ts)[\s\S]*?```/gi, '')
+    .replace(/^\s*y-axis\s+(?:"[^"]*"\s+)?-?\d+(?:\.\d+)?\s*-->\s*-?\d+(?:\.\d+)?\s*$/gim, '')
     .replace(/^\s*\d+\.\s+/gm, '')
     .replace(/\b[01]\s*[–-]\s*5\b/g, '')
     .replace(/\bq(?:25|50|75|90|95|99)\b/gi, '')
     .replace(/\b(?:25|50|75|90|95|99)th\b/gi, '')
-    .replace(/\b1\.5\s*[×x*]\s*IQR\b/gi, '')
+    .replace(/\b1\.5\s*(?:[×x*]|\\times)\s*(?:\\text\{)?IQR\}?/gi, '')
     .replace(/\b95%\s*(?:CI|confidence)/gi, '')
     .replace(/\bp\s*[<>=]\s*0\.0(?:5|1|01)\b/gi, '');
 

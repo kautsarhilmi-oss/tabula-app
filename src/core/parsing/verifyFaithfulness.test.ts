@@ -186,4 +186,62 @@ describe('Novelty 2: 3-Tier Closed-Loop Numerical Verification (verifyFaithfulne
     expect(report!.semanticContradictions?.length).toBe(2);
     expect(report!.scorePercent).toBeLessThan(100);
   });
+
+  it('grounds Simpson Paradox subgroup correlations and audits Mermaid bar values while ignoring Python code and y-axis bounds', () => {
+    const schemaTrace = makeSchemaTrace();
+    const corrTrace: ToolCallTrace = {
+      id: 'trace_corr_subgroup',
+      timestamp: '2026-12-16T00:00:00Z',
+      toolName: 'analyze_correlations',
+      args: { tableName: 'data_uji_tesis' },
+      resultSummary: 'Correlations computed',
+      durationMs: 3,
+      isError: false,
+      rawResult: {
+        kind: 'analyze_correlations',
+        summary: 'Correlations computed',
+        report: {
+          tableName: 'data_uji_tesis',
+          targetColumn: 'churn_status',
+          targetEncodingNote: null,
+          correlations: [
+            {
+              featureA: 'churn_status',
+              featureB: 'support_tickets_count',
+              pearsonR: 0.589,
+              absR: 0.589,
+              strength: 'moderate',
+              direction: 'positive',
+              sampleSize: 1200,
+              confoundingNote:
+                'Subgroup interaction effect across "segment_tier" (Δr=0.247: SME_Bisnis r=0.712 vs Enterprise r=0.465)',
+              simpsonsParadoxDetected: false,
+            },
+          ],
+        },
+      },
+    };
+
+    const markdown = [
+      'Audit pagar kuartil Tukey ($1.5 \\times \\text{IQR}$) pada 1,250 baris menunjukkan |skewness| = 0.45.',
+      'Korelasi `support_tickets_count` mencapai r = 0.589 (SME_Bisnis r = 0.712 vs Enterprise r = 0.465, Δr = 0.247).',
+      '```mermaid',
+      'xychart-beta',
+      '  title "Correlation Comparison"',
+      '  x-axis ["Overall", "SME", "Enterprise"]',
+      '  y-axis "Pearson r" 0 --> 0.85',
+      '  bar [0.589, 0.712, 0.465]',
+      '```',
+      '```python',
+      'q1 = df["satisfaction_score"].quantile(0.25)',
+      'model = HistGradientBoostingClassifier(max_iter=200, learning_rate=0.08)',
+      '```',
+    ].join('\n');
+
+    const report = verifyFaithfulness(markdown, [schemaTrace, corrTrace]);
+    expect(report).not.toBeNull();
+    expect(report!.scorePercent).toBe(100);
+    expect(report!.verifiedCount).toBe(report!.totalClaims);
+  });
 });
+
