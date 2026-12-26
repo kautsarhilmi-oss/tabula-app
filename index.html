@@ -7,6 +7,17 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <meta name="theme-color" content="#0f766e" />
     <title>Tabula — Analisis Data Tabular</title>
+    <meta
+      name="description"
+      content="Analisis Excel, CSV, Parquet, dan JSON 100% privat langsung di browser dengan DuckDB-WASM dan verifikasi angka otomatis."
+    />
+    <meta property="og:title" content="Tabula — Analisis Data Lokal & Terverifikasi" />
+    <meta
+      property="og:description"
+      content="Olah data tabular tanpa unggah baris mentah ke server. Lengkap dengan pembersihan data 1-klik, uji statistik, dan verifikasi angka otomatis."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://tabula.web.id" />
     <script>
       (function () {
         try {
@@ -225,6 +236,13 @@
         border: 1px solid var(--border-light);
         border-radius: 8px;
         overflow: hidden;
+      }
+      @media (max-width: 640px) {
+        .markdown-body table {
+          display: block;
+          overflow-x: auto;
+          -webkit-overflow-scrolling: touch;
+        }
       }
       .markdown-body th {
         background: var(--bg-muted);
