@@ -1319,7 +1319,14 @@ df.to_csv("${tableName}_clean.csv", index=False)
 print("ETL Selesai! Baris bersih:", len(df))
 \`\`\``;
 
-      const mdId = `${directOpeningId}
+      const qualityTldrId =
+        report.duplicateRowCount === 0 && missingCols.length === 0 && outlierCols.length === 0
+          ? `> **Inti Temuan:** Data **\`${tableName}\`** sudah bersih dan siap dipakai langsung (skor kesehatan **${report.hygieneScorePercent}%**, tanpa duplikat, tanpa sel kosong, dan tanpa nilai ekstrem).`
+          : `> **Inti Temuan:** Skor kesehatan data **\`${tableName}\`** tercatat **${report.hygieneScorePercent}%** — ditemukan **${report.duplicateRowCount.toLocaleString()} baris duplikat**, **${missingCols.length} kolom dengan sel kosong**, dan **${outlierCols.length} kolom dengan nilai ekstrem**. Anda bisa klik **Rapikan Data Otomatis** untuk membersihkannya dalam satu klik.`;
+
+      const mdId = `${qualityTldrId}
+
+${directOpeningId}
 
 ---
 
@@ -1506,7 +1513,19 @@ ${JSON.stringify(outlierTableRows, null, 2)}
         }`
         : '';
 
-      const mdHyp = `Berikut adalah **Laporan Lengkap Statistik & Uji Hipotesis Inferensial** pada tabel **\`${tableName}\`** (**${schema.rowCount.toLocaleString()} baris**) yang membandingkan kelompok **\`${groupCol}\`**: **\`${report.groupAValue}\`** ($n_A = ${countA.toLocaleString()}$) vs **\`${report.groupBValue}\`** ($n_B = ${countB.toLocaleString()}$):
+      const topSigNames = report.results
+        .filter((r) => r.isSignificant)
+        .slice(0, 3)
+        .map((r) => `\`${r.featureName}\``)
+        .join(', ');
+      const hypTldrId =
+        sigCount > 0
+          ? `> **Inti Temuan:** Dari **${report.results.length} faktor** yang diuji antara **\`${report.groupAValue}\`** dan **\`${report.groupBValue}\`**, ada **${sigCount} faktor yang terbukti berbeda secara nyata** (bukan kebetulan), dipimpin oleh ${topSigNames}. Fokuskan perbaikan pada faktor-faktor teratas ini.`
+          : `> **Inti Temuan:** Tidak ditemukan perbedaan yang cukup kuat secara statistik antara **\`${report.groupAValue}\`** dan **\`${report.groupBValue}\`** pada **${report.results.length} faktor** yang diuji.`;
+
+      const mdHyp = `${hypTldrId}
+
+Berikut adalah **Laporan Lengkap Statistik & Uji Hipotesis Inferensial** pada tabel **\`${tableName}\`** (**${schema.rowCount.toLocaleString()} baris**) yang membandingkan kelompok **\`${groupCol}\`**: **\`${report.groupAValue}\`** ($n_A = ${countA.toLocaleString()}$) vs **\`${report.groupBValue}\`** ($n_B = ${countB.toLocaleString()}$):
 
 ---
 
@@ -1984,7 +2003,9 @@ ORDER BY 1 ASC`;
         ? `[${featureColNames.join(', ')}]`
         : `[c for c in df.columns if c != '${numName}']`;
 
-    const mdDataScience = `Berikut adalah **Arsitektur Model Prediksi Data Science, Alasan Pemilihan Algoritma, Simulasi Scoring SQL, dan Pipeline Machine Learning** untuk dataset **\`${tableName}\`** (**${schema.rowCount.toLocaleString()} baris** × **${schema.columnCount} kolom**):
+    const mdDataScience = `> **Inti Temuan:** Untuk memprediksi **\`${targetCol?.name ?? numName}\`** pada **${schema.rowCount.toLocaleString()} baris data**, model paling cocok adalah **${primaryModelName}** karena tahan terhadap sebaran angka yang miring dan nilai ekstrem.
+
+Berikut adalah **Arsitektur Model Prediksi Data Science, Alasan Pemilihan Algoritma, Simulasi Scoring SQL, dan Pipeline Machine Learning** untuk dataset **\`${tableName}\`** (**${schema.rowCount.toLocaleString()} baris** × **${schema.columnCount} kolom**):
 
 ---
 
@@ -2678,8 +2699,12 @@ ${chartBlock}`;
     const p1 = report.correlations[0];
     const p2 = report.correlations[1];
 
+    const corrTldrId = p1
+      ? `> **Inti Temuan:** Hubungan paling kuat ditemukan antara **\`${p1.featureA}\`** dan **\`${p1.featureB}\`** ($r = ${p1.pearsonR}$, arah ${p1.pearsonR >= 0 ? 'searah / positif' : 'berlawanan / negatif'}). Semakin besar angka di sisi pertama, sisi kedua cenderung ${p1.pearsonR >= 0 ? 'ikut naik' : 'justru turun'}.\n\n`
+      : '';
+
     const md = isId
-      ? `Berikut adalah **Analisis Faktor Penentu & Korelasi Terkuat** pada **\`${tableName}\`**:
+      ? `${corrTldrId}Berikut adalah **Analisis Faktor Penentu & Korelasi Terkuat** pada **\`${tableName}\`**:
 
 \`\`\`table
 ${JSON.stringify(tableRows, null, 2)}

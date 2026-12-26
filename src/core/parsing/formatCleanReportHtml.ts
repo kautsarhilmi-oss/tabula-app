@@ -68,6 +68,51 @@ export function humanizeLatexMath(input: string): string {
     .replace(/\$([^$\n]+?)\$/g, (_m, inner: string) => cleanFormula(inner));
 }
 
+/**
+ * Produces clean, human-readable plain text ready to paste directly into
+ * WhatsApp, Slack, or email without raw JSON ```table blocks, Mermaid code,
+ * or raw Markdown/LaTeX syntax.
+ */
+export function formatCleanPlainTextSummary(markdown: string): string {
+  const withoutBlocks = markdown
+    .replace(/```suggestions[\s\S]*?(?:```|$)/gi, '')
+    .replace(/```mermaid[\s\S]*?```/gi, '')
+    .replace(/```(?:sql|python|py)[\s\S]*?```/gi, '')
+    .replace(/```table\s*\n([\s\S]*?)```/gi, (_m, rawJson: string) => {
+      try {
+        const parsed = JSON.parse(rawJson.trim()) as unknown;
+        if (!Array.isArray(parsed) || parsed.length === 0) return '';
+        const rows = parsed
+          .filter(
+            (item): item is Record<string, unknown> =>
+              Boolean(item) && typeof item === 'object' && !Array.isArray(item)
+          )
+          .slice(0, 6);
+        if (rows.length === 0) return '';
+        return rows
+          .map((row) => {
+            const entries = Object.entries(row)
+              .slice(0, 4)
+              .map(([k, v]) => `${k}: ${v === null || v === undefined ? '-' : String(v)}`);
+            return `• ${entries.join(' | ')}`;
+          })
+          .join('\n');
+      } catch {
+        return '';
+      }
+    });
+
+  return humanizeLatexMath(withoutBlocks)
+    .replace(/^#{1,4}\s+/gm, '')
+    .replace(/^>\s?/gm, '')
+    .replace(/^---+\s*$/gm, '')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/\*([^*\n]+)\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 function formatInlineMarkdown(rawLine: string): string {
   const withReadableMath = humanizeLatexMath(rawLine);
 

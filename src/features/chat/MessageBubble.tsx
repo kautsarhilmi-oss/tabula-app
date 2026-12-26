@@ -6,6 +6,7 @@ import {
   downloadChartsAsExcelWorkbook,
   extractMermaidBlocks,
 } from '../../core/parsing/extractMermaidBlocks';
+import { formatCleanPlainTextSummary } from '../../core/parsing/formatCleanReportHtml';
 import { verifyFaithfulness } from '../../core/parsing/verifyFaithfulness';
 import type { ChatMessage } from '../../core/types';
 import { TraceEntry } from '../trace/TraceEntry';
@@ -80,7 +81,8 @@ export function MessageBubble({
 
   const handleCopy = useCallback((): void => {
     if (!cleanContent) return;
-    void navigator.clipboard.writeText(cleanContent);
+    const summaryText = formatCleanPlainTextSummary(cleanContent);
+    void navigator.clipboard.writeText(summaryText || cleanContent);
     setCopied(true);
     setTimeout(() => setCopied(false), 1600);
   }, [cleanContent]);
@@ -463,7 +465,7 @@ export function MessageBubble({
                   padding: '3px 9px',
                 }}
               >
-                {copied ? 'Tersalin ✓' : 'Salin Teks'}
+                {copied ? 'Tersalin ✓' : 'Salin Ringkasan'}
               </button>
             </div>
           )}

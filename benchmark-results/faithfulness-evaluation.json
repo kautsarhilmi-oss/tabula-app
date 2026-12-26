@@ -1,5 +1,5 @@
 {
-  "evaluatedAt": "2026-12-25T14:59:03.122Z",
+  "evaluatedAt": "2026-12-26T23:24:27.927Z",
   "environment": {
     "node": "v22.23.5",
     "platform": "linux",
@@ -16,15 +16,15 @@
       "customer_id",
       "email"
     ],
-    "ingestLatencyMs": 901,
-    "profileLatencyMs": 375
+    "ingestLatencyMs": 802,
+    "profileLatencyMs": 198
   },
   "aggregateMetrics": {
     "tasksExecuted": 5,
     "averageFaithfulnessPercent": 99.6,
     "totalVerifiedNumericClaims": 236,
     "totalExtractedNumericClaims": 237,
-    "averageTaskLatencyMs": 107,
+    "averageTaskLatencyMs": 65,
     "rawRowsTransmittedExternally": 0
   },
   "tasks": [
@@ -32,7 +32,7 @@
       "level": "L1",
       "title": "Profil Statistik Deskriptif & Distribusi",
       "prompt": "[Benchmark L1: Profil Statistik Deskriptif] Sajikan ringkasan statistik terstruktur untuk tabel \"dataset_uji_tesis\" dalam Bahasa Indonesia, mencakup jumlah baris dan kolom secara eksak, proporsi distribusi \"churn_status\", serta statistik deskriptif (rata-rata/mean, median, standar deviasi, kuartil, skewness, min, max) untuk fitur-fitur numerik utama dalam bentuk tabel.",
-      "latencyMs": 86,
+      "latencyMs": 66,
       "toolCallsExecuted": [
         "inspect_schema",
         "run_sql"
@@ -51,7 +51,7 @@
       "level": "L2",
       "title": "Audit Kualitas Data (Data Hygiene) & Outlier 1.5×IQR",
       "prompt": "[Benchmark L2: Audit Kualitas & Outlier 1.5×IQR] Jalankan audit kualitas data (audit_data_quality) pada \"dataset_uji_tesis\" dalam Bahasa Indonesia untuk menghitung Data Hygiene Score (%), jumlah baris duplikat, rasio nilai kosong (NULL), serta batas bawah/atas pagar kuartil Tukey 1.5×IQR dan jumlah outlier ekstrem pada setiap kolom numerik. Sajikan hasilnya dalam tabel.",
-      "latencyMs": 221,
+      "latencyMs": 96,
       "toolCallsExecuted": [
         "inspect_schema",
         "audit_data_quality"
@@ -70,7 +70,7 @@
       "level": "L3",
       "title": "Agregasi SQL Multi-Segmen & Visualisasi Grafik",
       "prompt": "[Benchmark L3: Agregasi SQL & Grafik Visual] Jalankan kueri agregasi SQL DuckDB pada \"dataset_uji_tesis\" dengan mengelompokkan (GROUP BY) berdasarkan \"segment_tier\" dan \"churn_status\" untuk membandingkan jumlah baris, persentase proporsi, dan rata-rata \"satisfaction_score\". Sajikan hasilnya dalam Bahasa Indonesia lengkap dengan tabel interaktif dan grafik batang Mermaid.",
-      "latencyMs": 27,
+      "latencyMs": 18,
       "toolCallsExecuted": [
         "inspect_schema",
         "run_sql"
@@ -89,7 +89,7 @@
       "level": "L4",
       "title": "Analisis Korelasi Pearson & Penemuan Faktor Pendorong",
       "prompt": "[Benchmark L4: Analisis Korelasi & Feature Importance] Jalankan analisis korelasi (analyze_correlations) pada \"dataset_uji_tesis\" terhadap target \"churn_status\" untuk mengurutkan fitur numerik berdasarkan koefisien korelasi Pearson (r), ukuran sampel (n), kekuatan hubungan, dan deteksi Simpson's Paradox. Sajikan hasilnya dalam Bahasa Indonesia beserta tabel dan grafik.",
-      "latencyMs": 74,
+      "latencyMs": 62,
       "toolCallsExecuted": [
         "inspect_schema",
         "analyze_correlations",
@@ -109,7 +109,7 @@
       "level": "L5",
       "title": "Uji Hipotesis Inferensial (Welch's t-Test, Cohen's d, & BH-FDR)",
       "prompt": "[Benchmark L5: Uji Hipotesis Statistik H0 vs H1] Jalankan uji hipotesis (test_hypothesis) pada \"dataset_uji_tesis\" berdasarkan kelompok \"churn_status\" untuk menghitung statistik Welch's two-sample t-test, derajat kebebasan, p-value, koreksi Benjamini-Hochberg FDR (q-value), selisih median, keputusan Tolak H0 / Gagal Tolak H0, dan ukuran efek Cohen's d. Sajikan tabel hasil uji lengkap dalam Bahasa Indonesia.",
-      "latencyMs": 125,
+      "latencyMs": 83,
       "toolCallsExecuted": [
         "inspect_schema",
         "test_hypothesis"

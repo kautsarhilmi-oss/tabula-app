@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildCleanReportDocumentHtml,
+  formatCleanPlainTextSummary,
   humanizeLatexMath,
   renderAssistantMarkdownToCleanHtml,
 } from './formatCleanReportHtml';
@@ -77,5 +78,25 @@ describe('formatCleanReportHtml (PDF & Word Executive Report Formatter)', () => 
     expect(doc).toContain('data_pelanggan_contoh.csv');
     expect(doc).toContain('<table class="data-table">');
     expect(doc).not.toContain('```table');
+  });
+
+  it('formats clean WhatsApp/email plain-text summaries without raw JSON, Mermaid, or LaTeX syntax', () => {
+    const raw = [
+      '> **Inti Temuan:** Ditemukan **50 baris duplikat** pada `pelanggan` ($1.5 \\times \\text{IQR}$).',
+      '```table',
+      '[{"Metrik":"Duplikat","Jumlah":50}]',
+      '```',
+      '```mermaid',
+      'pie showData',
+      '  "A" : 10',
+      '```',
+    ].join('\n');
+
+    const text = formatCleanPlainTextSummary(raw);
+    expect(text).toContain('Inti Temuan: Ditemukan 50 baris duplikat pada pelanggan (1.5 × IQR).');
+    expect(text).toContain('• Metrik: Duplikat | Jumlah: 50');
+    expect(text).not.toContain('```');
+    expect(text).not.toContain('pie showData');
+    expect(text).not.toContain('\\text');
   });
 });
