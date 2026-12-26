@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Kebijakan Privasi — Tabula</title>
+    <meta
+      name="description"
+      content="Kebijakan Privasi aplikasi web & Android Tabula: arsitektur Zero Raw-Row Exposure, pemrosesan lokal DuckDB-WASM, dan kepatuhan privasi data."
+    />
+    <link rel="icon" type="image/png" href="/tabula-192.png" />
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f8fafc;
+        --card: #ffffff;
+        --text: #0f172a;
+        --muted: #475569;
+        --border: #e2e8f0;
+        --accent: #0f766e;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0b1120;
+          --card: #111827;
+          --text: #f1f5f9;
+          --muted: #94a3b8;
+          --border: #1e293b;
+          --accent: #2dd4bf;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Inter, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        line-height: 1.65;
+        padding: 24px 16px 64px;
+      }
+      main {
+        max-width: 780px;
+        margin: 0 auto;
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        padding: 32px 28px;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+        border-bottom: 1px solid var(--border);
+        padding-bottom: 18px;
+        margin-bottom: 24px;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .brand img {
+        width: 36px;
+        height: 36px;
+        border-radius: 10px;
+      }
+      h1 {
+        font-size: 1.5rem;
+        margin: 0;
+      }
+      .updated {
+        font-size: 0.85rem;
+        color: var(--muted);
+        margin: 4px 0 0;
+      }
+      .back {
+        display: inline-block;
+        font-size: 0.88rem;
+        font-weight: 600;
+        color: var(--accent);
+        text-decoration: none;
+        padding: 6px 12px;
+        border: 1px solid var(--border);
+        border-radius: 999px;
+      }
+      h2 {
+        font-size: 1.1rem;
+        margin: 24px 0 8px;
+      }
+      p,
+      li {
+        color: var(--muted);
+        font-size: 0.95rem;
+      }
+      ul {
+        padding-left: 20px;
+      }
+      .badge {
+        display: inline-block;
+        background: rgba(15, 118, 110, 0.12);
+        color: var(--accent);
+        font-size: 0.8rem;
+        font-weight: 600;
+        padding: 4px 10px;
+        border-radius: 999px;
+        margin-bottom: 12px;
+      }
+      .box {
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 14px 16px;
+        margin: 16px 0;
+        background: rgba(15, 118, 110, 0.04);
+      }
+      footer {
+        margin-top: 32px;
+        padding-top: 16px;
+        border-top: 1px solid var(--border);
+        font-size: 0.85rem;
+        color: var(--muted);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="brand">
+          <img src="/tabula-192.png" alt="Tabula Logo" />
+          <div>
+            <h1>Kebijakan Privasi Tabula</h1>
+            <p class="updated">Terakhir diperbarui: 27 Desember 2026 &middot; Berlaku untuk Web &amp; Aplikasi Android (TWA)</p>
+          </div>
+        </div>
+        <a class="back" href="/">Kembali ke Tabula</a>
+      </header>
+
+      <span class="badge">Zero Raw-Row Exposure Architecture</span>
+      <p>
+        Tabula (<strong>tabula.web.id</strong>) dirancang dengan prinsip <em>privacy-first</em>.
+        Dokumen ini menjelaskan bagaimana data Anda diproses saat menggunakan aplikasi web,
+        PWA, maupun aplikasi Android Tabula.
+      </p>
+
+      <h2>1. Pemrosesan Data Tabular 100% Lokal di Perangkat</h2>
+      <ul>
+        <li>
+          Seluruh berkas dataset yang Anda unggah atau tempel (CSV, TSV, Excel `.xlsx`/`.xls`,
+          Parquet, JSON, maupun hasil impor Google Sheets) diproses langsung di memori peramban
+          Anda menggunakan mesin <strong>DuckDB-WASM</strong>.
+        </li>
+        <li>
+          Baris data mentah (<em>raw rows</em>) <strong>tidak pernah disimpan di server kami</strong>
+          dan <strong>tidak pernah dikirim ke model AI pihak ketiga</strong>.
+        </li>
+      </ul>
+
+      <h2>2. Interaksi dengan Asisten AI (Opsional)</h2>
+      <ul>
+        <li>
+          Saat Anda mengetik pertanyaan di mode Chat Analisis AI, hanya pertanyaan Anda, skema
+          kolom (nama kolom, tipe data, statistik agregat ringkas), serta hasil agregasi SQL
+          terverifikasi yang dikirim ke endpoint AI (proxy API atau penyedia LLM yang Anda pilih).
+        </li>
+        <li>
+          Jika perangkat dalam <strong>Mode Lokal (Offline / Tanpa AI)</strong>, Tabula tetap
+          dapat menjalankan profiling data, SQL, dan Dashboard BI tanpa panggilan AI eksternal.
+        </li>
+      </ul>
+
+      <h2>3. Konektor Data Eksternal (Google Sheets &amp; Live Connector)</h2>
+      <ul>
+        <li>
+          Saat Anda menempel tautan publik Google Sheets atau REST API / database di fitur
+          <strong>Live Connector</strong>, permintaan diteruskan secara sementara melalui proxy
+          anti-SSRF untuk mengambil data dan segera memuatnya ke DuckDB lokal perangkat Anda.
+        </li>
+        <li>
+          Kami tidak menyimpan salinan isi spreadsheet, kredensial database, maupun token akses
+          Anda di server.
+        </li>
+      </ul>
+
+      <h2>4. Penyimpanan Lokal Perangkat (IndexedDB &amp; LocalStorage)</h2>
+      <p>
+        Riwayat sesi terakhir, konfigurasi workspace, branding White-Label, dan preset dashboard
+        disimpan secara lokal di peramban/perangkat Anda (IndexedDB dan LocalStorage). Anda dapat
+        menghapus seluruh data lokal kapan saja melalui tombol <strong>Reset Sesi</strong> di dalam
+        aplikasi atau dengan membersihkan data situs di pengaturan perangkat.
+      </p>
+
+      <h2>5. Tanpa Pelacakan Iklan &amp; Tanpa Penjualan Data</h2>
+      <p>
+        Tabula tidak menampilkan iklan pihak ketiga, tidak memasang SDK pelacakan iklan, tidak
+        mewajibkan pembuatan akun untuk penggunaan dasar, dan tidak menjual data pengguna kepada
+        pihak mana pun.
+      </p>
+
+      <h2>6. Keamanan &amp; Kepatuhan (UU PDP &amp; Standar Enterprise)</h2>
+      <p>
+        Tabula mendukung opsi <em>self-hosted deployment</em> menggunakan Docker untuk perusahaan
+        atau instansi yang membutuhkan kontrol penuh atas infrastruktur internal sesuai prinsip
+        Undang-Undang Pelindungan Data Pribadi (UU PDP) Indonesia.
+      </p>
+
+      <div class="box">
+        <strong>English Summary (Google Play Data Safety):</strong>
+        <p style="margin: 6px 0 0">
+          Tabula processes uploaded datasets locally on-device using DuckDB-WASM. Raw dataset rows
+          are never stored on our servers and are never sent to AI providers (Zero Raw-Row
+          Exposure). Optional AI chat queries transmit only user prompts, schema metadata, and
+          aggregated query results. Session history and dashboard layouts are stored locally on the
+          user's device and can be cleared anytime. Tabula contains no ads and does not sell user
+          data.
+        </p>
+      </div>
+
+      <h2>7. Kontak</h2>
+      <p>
+        Untuk pertanyaan terkait privasi, penghapusan data, atau implementasi Enterprise
+        Self-Hosted, silakan hubungi pengembang melalui repositori resmi:
+        <a href="https://github.com/kautsarhilmi-oss/tabula-app" target="_blank" rel="noopener noreferrer" style="color: var(--accent)">
+          github.com/kautsarhilmi-oss/tabula-app
+        </a>.
+      </p>
+
+      <footer>
+        &copy; 2026 Tabula &middot; Local-First Tabular Analytics &amp; Enterprise BI
+      </footer>
+    </main>
+  </body>
+</html>

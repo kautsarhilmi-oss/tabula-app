@@ -1,5 +1,14 @@
-export type ConnectorKind = 'rest_json' | 'csv_url' | 'postgres';
+export type ConnectorKind = 'google_sheets' | 'rest_json' | 'csv_url' | 'postgres';
 export type RefreshIntervalOption = 'off' | '1m' | '5m' | '15m' | '1h';
+
+export function normalizeGoogleSheetsCsvUrl(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  const sheetMatch = trimmed.match(/https?:\/\/docs\.google\.com\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/i);
+  if (!sheetMatch) return null;
+  const gidMatch = trimmed.match(/[?&#]gid=(\d+)/i);
+  const gidParam = gidMatch ? `&gid=${gidMatch[1]}` : '';
+  return `https://docs.google.com/spreadsheets/d/${sheetMatch[1]}/export?format=csv${gidParam}`;
+}
 
 export interface DataConnectorConfig {
   id: string;
@@ -200,6 +209,36 @@ export async function fetchConnectorAsFile(params: {
       type: 'application/json',
     });
     return { file, rowCount: data.rows.length, sourceLabel: `PostgreSQL (${config.name})` };
+  }
+
+  if (config.kind === 'google_sheets') {
+    const csvExportUrl = normalizeGoogleSheetsCsvUrl(config.endpointUrl);
+    if (!csvExportUrl) {
+      throw new Error(
+        'Tautan Google Sheets tidak valid. Contoh: https://docs.google.com/spreadsheets/d/.../edit'
+      );
+    }
+    const resp = await fetch('/api/connector', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        kind: 'google_sheets',
+        url: config.endpointUrl,
+      }),
+    });
+    const data = (await resp.json().catch(() => ({}))) as { csvText?: string; error?: string };
+    if (resp.ok && typeof data.csvText === 'string' && data.csvText.trim().length > 0) {
+      const lineCount = Math.max(0, data.csvText.trim().split(/\r?\n/).length - 1);
+      return {
+        file: new File([data.csvText], `${safeBase}.csv`, { type: 'text/csv' }),
+        rowCount: lineCount,
+        sourceLabel: `Google Sheets (${config.name})`,
+      };
+    }
+    throw new Error(
+      data.error ||
+        'Gagal mengambil Google Sheets. Pastikan file diset "Siapa saja yang memiliki link dapat melihat".'
+    );
   }
 
   if (config.kind === 'csv_url') {

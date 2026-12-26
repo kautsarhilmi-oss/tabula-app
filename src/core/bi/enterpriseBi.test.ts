@@ -3,8 +3,10 @@ import { isSafePublicHttpsUrl } from '../../../api/connector.js';
 import type { DuckDBSession, TableSchema } from '../types';
 import {
   extractRecordsFromJsonPayload,
+  normalizeGoogleSheetsCsvUrl,
   validateReadOnlyConnectorSql,
 } from './connectors';
+import { INDUSTRY_BI_PRESETS } from './industryPresets';
 import {
   buildAutoDashboardConfig,
   buildBrandedDashboardPrintHtml,
@@ -220,5 +222,27 @@ describe('Enterprise BI Modules 1-3 (Dashboard Engine, Connectors, Workspaces)',
     expect(decoded?.branding.companyName).toBe('Bank Nusantara');
     expect(decoded?.slicers.cabang).toEqual(['Jakarta']);
     expect(decoded?.snapshotResults.w1?.kpiFormatted).toBe('260');
+  });
+
+  it('normalizes Google Sheets sharing URLs to CSV export URLs and builds all 4 industry BI presets', async () => {
+    expect(
+      normalizeGoogleSheetsCsvUrl('https://docs.google.com/spreadsheets/d/1AbC_dEf-123/edit#gid=45678')
+    ).toBe('https://docs.google.com/spreadsheets/d/1AbC_dEf-123/export?format=csv&gid=45678');
+
+    expect(
+      normalizeGoogleSheetsCsvUrl('https://docs.google.com/spreadsheets/d/1AbC_dEf-123/view?usp=sharing')
+    ).toBe('https://docs.google.com/spreadsheets/d/1AbC_dEf-123/export?format=csv');
+
+    expect(normalizeGoogleSheetsCsvUrl('https://example.com/not-a-sheet')).toBeNull();
+
+    expect(INDUSTRY_BI_PRESETS).toHaveLength(4);
+    for (const preset of INDUSTRY_BI_PRESETS) {
+      const file = preset.buildFile();
+      expect(file.name.endsWith('.csv')).toBe(true);
+      const text = await file.text();
+      const lines = text.trim().split(/\r?\n/);
+      expect(lines.length).toBeGreaterThan(20);
+      expect(lines[0]?.split(',').length).toBeGreaterThanOrEqual(4);
+    }
   });
 });

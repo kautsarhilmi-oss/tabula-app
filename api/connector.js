@@ -88,14 +88,29 @@ export default async function handler(request) {
     );
   }
 
-  if (kind !== 'rest_json' && kind !== 'csv_url') {
+  if (kind !== 'rest_json' && kind !== 'csv_url' && kind !== 'google_sheets') {
     return new Response(JSON.stringify({ error: 'Unsupported connector kind' }), {
       status: 400,
       headers: SECURITY_HEADERS,
     });
   }
 
-  const targetUrl = String(body?.url || '').trim();
+  let targetUrl = String(body?.url || '').trim();
+  if (kind === 'google_sheets') {
+    const sheetMatch = targetUrl.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+    if (!sheetMatch) {
+      return new Response(
+        JSON.stringify({
+          error: 'Tautan Google Sheets tidak valid. Tempel link seperti https://docs.google.com/spreadsheets/d/.../edit',
+        }),
+        { status: 400, headers: SECURITY_HEADERS }
+      );
+    }
+    const gidMatch = targetUrl.match(/[?&#]gid=(\d+)/);
+    const gidParam = gidMatch ? `&gid=${gidMatch[1]}` : '';
+    targetUrl = `https://docs.google.com/spreadsheets/d/${sheetMatch[1]}/export?format=csv${gidParam}`;
+  }
+
   if (!isSafePublicHttpsUrl(targetUrl)) {
     return new Response(
       JSON.stringify({
@@ -123,15 +138,37 @@ export default async function handler(request) {
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
 
   try {
-    const upstream = await fetch(targetUrl, {
-      method: 'GET',
-      headers,
-      redirect: 'error',
-      signal: controller.signal,
-    });
-    if (!upstream.ok) {
+    let currentUrl = targetUrl;
+    let upstream = null;
+    for (let hop = 0; hop < 3; hop += 1) {
+      upstream = await fetch(currentUrl, {
+        method: 'GET',
+        headers,
+        redirect: 'manual',
+        signal: controller.signal,
+      });
+      if (upstream.status >= 300 && upstream.status < 400) {
+        const location = upstream.headers.get('location');
+        if (!location || !isSafePublicHttpsUrl(location)) {
+          return new Response(
+            JSON.stringify({ error: 'Redirect tidak aman atau tautan Google Sheets belum diset publik.' }),
+            { status: 400, headers: SECURITY_HEADERS }
+          );
+        }
+        currentUrl = location;
+        continue;
+      }
+      break;
+    }
+
+    if (!upstream || !upstream.ok) {
       return new Response(
-        JSON.stringify({ error: `Sumber eksternal menjawab HTTP ${upstream.status}` }),
+        JSON.stringify({
+          error:
+            kind === 'google_sheets'
+              ? `Google Sheets menjawab HTTP ${upstream?.status ?? 502}. Pastikan akses file diset "Siapa saja yang memiliki link dapat melihat".`
+              : `Sumber eksternal menjawab HTTP ${upstream?.status ?? 502}`,
+        }),
         { status: 502, headers: SECURITY_HEADERS }
       );
     }
@@ -152,7 +189,16 @@ export default async function handler(request) {
       });
     }
 
-    if (kind === 'csv_url') {
+    if (kind === 'csv_url' || kind === 'google_sheets') {
+      if (kind === 'google_sheets' && /^\s*<!doctype html/i.test(text)) {
+        return new Response(
+          JSON.stringify({
+            error:
+              'Google Sheets memerlukan login. Ubah pengaturan berbagi menjadi "Siapa saja yang memiliki link (Viewer)".',
+          }),
+          { status: 403, headers: SECURITY_HEADERS }
+        );
+      }
       return new Response(JSON.stringify({ csvText: text }), {
         status: 200,
         headers: SECURITY_HEADERS,

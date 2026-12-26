@@ -25,6 +25,10 @@ import {
   type WidgetType,
 } from '../../core/bi/dashboardEngine';
 import {
+  INDUSTRY_BI_PRESETS,
+  type IndustryPresetSpec,
+} from '../../core/bi/industryPresets';
+import {
   createWorkspaceProfile,
   encodeShareableDashboardHash,
   loadActiveWorkspaceId,
@@ -281,7 +285,6 @@ export function DashboardStudio({
     tables,
     tableSchemas,
     uploadFile,
-    loadSampleDataset,
     isUploading,
   } = useSession();
 
@@ -310,8 +313,8 @@ export function DashboardStudio({
 
   // Connector form state
   const [connCapabilities, setConnCapabilities] = useState<ConnectorStatusResponse | null>(null);
-  const [connName, setConnName] = useState<string>('API Penjualan Live');
-  const [connKind, setConnKind] = useState<ConnectorKind>('rest_json');
+  const [connName, setConnName] = useState<string>('Laporan Google Sheets');
+  const [connKind, setConnKind] = useState<ConnectorKind>('google_sheets');
   const [connUrl, setConnUrl] = useState<string>('');
   const [connJsonPath, setConnJsonPath] = useState<string>('');
   const [connSql, setConnSql] = useState<string>('SELECT * FROM public.orders LIMIT 500');
@@ -706,6 +709,20 @@ export function DashboardStudio({
     saveActiveWorkspaceId(created.id);
     notify(`Workspace "${created.name}" aktif.`);
   }, [notify, workspaces]);
+
+  const handleLoadIndustryPreset = useCallback(
+    async (preset: IndustryPresetSpec) => {
+      if (!isDbReady || isUploading) return;
+      const file = preset.buildFile();
+      await uploadFile(file, false);
+      updateActiveWorkspace((ws) => ({
+        ...ws,
+        branding: { ...preset.branding },
+      }));
+      notify(`Template industri "${preset.label}" berhasil dimuat.`);
+    },
+    [isDbReady, isUploading, notify, updateActiveWorkspace, uploadFile]
+  );
 
   const activeFilterCount = Object.values(slicers).reduce((acc, arr) => acc + arr.length, 0);
   const kpiWidgets = activeDashboard?.widgets.filter((w) => w.type === 'kpi') ?? [];
@@ -1134,6 +1151,7 @@ export function DashboardStudio({
                   onChange={(e) => setConnKind(e.target.value as ConnectorKind)}
                   style={{ padding: '7px 9px', borderRadius: '6px', border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-muted)', color: 'var(--text-primary)' }}
                 >
+                  <option value="google_sheets">Google Sheets (1-Klik Link Publik)</option>
                   <option value="rest_json">REST JSON API (HTTPS)</option>
                   <option value="csv_url">URL CSV / TSV Langsung</option>
                   <option value="postgres">PostgreSQL (Read-Only Enterprise)</option>
@@ -1178,11 +1196,15 @@ export function DashboardStudio({
             ) : (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '10px' }}>
                 <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px', color: 'var(--text-secondary)' }}>
-                  URL Endpoint (HTTPS)
+                  {connKind === 'google_sheets' ? 'Tautan Google Sheets (Akses: Siapa Saja Dapat Melihat)' : 'URL Endpoint (HTTPS)'}
                   <input
                     value={connUrl}
                     onChange={(e) => setConnUrl(e.target.value)}
-                    placeholder="https://api.contoh.com/v1/sales"
+                    placeholder={
+                      connKind === 'google_sheets'
+                        ? 'https://docs.google.com/spreadsheets/d/.../edit'
+                        : 'https://api.contoh.com/v1/sales'
+                    }
                     style={{ padding: '7px 9px', borderRadius: '6px', border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-muted)', color: 'var(--text-primary)' }}
                   />
                 </label>
@@ -1197,25 +1219,29 @@ export function DashboardStudio({
                     />
                   </label>
                 )}
-                <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px', color: 'var(--text-secondary)' }}>
-                  Header Auth (opsional, mis. Authorization)
-                  <input
-                    value={connAuthHeader}
-                    onChange={(e) => setConnAuthHeader(e.target.value)}
-                    placeholder="Authorization atau X-API-Key"
-                    style={{ padding: '7px 9px', borderRadius: '6px', border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-muted)', color: 'var(--text-primary)' }}
-                  />
-                </label>
-                <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px', color: 'var(--text-secondary)' }}>
-                  Nilai Token (tidak disimpan ke disk)
-                  <input
-                    type="password"
-                    value={connAuthToken}
-                    onChange={(e) => setConnAuthToken(e.target.value)}
-                    placeholder="Bearer ..."
-                    style={{ padding: '7px 9px', borderRadius: '6px', border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-muted)', color: 'var(--text-primary)' }}
-                  />
-                </label>
+                {connKind !== 'google_sheets' && (
+                  <>
+                    <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px', color: 'var(--text-secondary)' }}>
+                      Header Auth (opsional, mis. Authorization)
+                      <input
+                        value={connAuthHeader}
+                        onChange={(e) => setConnAuthHeader(e.target.value)}
+                        placeholder="Authorization atau X-API-Key"
+                        style={{ padding: '7px 9px', borderRadius: '6px', border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-muted)', color: 'var(--text-primary)' }}
+                      />
+                    </label>
+                    <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px', color: 'var(--text-secondary)' }}>
+                      Nilai Token (tidak disimpan ke disk)
+                      <input
+                        type="password"
+                        value={connAuthToken}
+                        onChange={(e) => setConnAuthToken(e.target.value)}
+                        placeholder="Bearer ..."
+                        style={{ padding: '7px 9px', borderRadius: '6px', border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-muted)', color: 'var(--text-primary)' }}
+                      />
+                    </label>
+                  </>
+                )}
               </div>
             )}
 
@@ -1459,25 +1485,43 @@ export function DashboardStudio({
                   cursor: 'pointer',
                 }}
               >
-                Hubungkan API / Database
+                Hubungkan Google Sheets / API / DB
               </button>
-              <button
-                type="button"
-                disabled={!isDbReady || isUploading}
-                onClick={() => void loadSampleDataset()}
-                style={{
-                  padding: '9px 16px',
-                  borderRadius: '7px',
-                  border: '1px solid var(--border-strong)',
-                  backgroundColor: 'var(--bg-subtle)',
-                  color: 'var(--text-primary)',
-                  fontSize: '12.5px',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
-              >
-                Lihat Demo Dashboard BI
-              </button>
+            </div>
+
+            <div style={{ width: '100%', marginTop: '14px', textAlign: 'left' }}>
+              <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '8px', textAlign: 'center' }}>
+                Atau Coba Template Dashboard Siap Pakai per Industri (1-Klik):
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '10px' }}>
+                {INDUSTRY_BI_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    disabled={!isDbReady || isUploading}
+                    onClick={() => void handleLoadIndustryPreset(preset)}
+                    style={{
+                      padding: '12px 14px',
+                      borderRadius: '8px',
+                      border: '1px solid var(--border-light)',
+                      borderTop: `3px solid ${preset.branding.accentColor}`,
+                      backgroundColor: 'var(--bg-muted)',
+                      textAlign: 'left',
+                      cursor: !isDbReady || isUploading ? 'not-allowed' : 'pointer',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '4px',
+                    }}
+                  >
+                    <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)' }}>
+                      {preset.label}
+                    </span>
+                    <span style={{ fontSize: '11.5px', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                      {preset.tagline}
+                    </span>
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
         ) : (
