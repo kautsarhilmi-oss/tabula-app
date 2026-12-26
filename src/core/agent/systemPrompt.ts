@@ -168,7 +168,7 @@ export function buildSystemPrompt(
   const tableListText =
     tables.length > 0
       ? tables.map((t) => `- "${t.tableName}" (${t.rowCount.toLocaleString()} rows)`).join('\n')
-      : '- (No tables loaded yet)';
+      : `- (No tables loaded yet. Do NOT call SQL tools yet; answer the user's question helpfully in their language, explain that they can upload CSV/Excel/Parquet/JSON, paste rows directly from Excel/Sheets into chat, or type "coba dengan data contoh" / "buatkan data simulasi penjualan 120 baris", and end with a \`\`\`suggestions JSON array containing ["Coba dengan data contoh", "Buktikan uji statistik & verifikasi angka ke dosen pembimbing", "Buatkan data simulasi penjualan 120 baris"].)`;
 
   const prewarmedBlock =
     prewarmedSchemas.length > 0

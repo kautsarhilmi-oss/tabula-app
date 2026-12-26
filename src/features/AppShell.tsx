@@ -119,14 +119,14 @@ export function AppShell(): React.ReactElement {
 
   const connectionLabel =
     connectionState === 'missing'
-      ? 'Pengaturan API'
+      ? 'API'
       : connectionState === 'checking'
-        ? 'Memeriksa Koneksi...'
+        ? 'Memeriksa...'
         : connectionState === 'invalid'
-          ? 'Kunci API Ditolak'
+          ? 'API Ditolak'
           : connectionState === 'unreachable'
-            ? 'Koneksi Tidak Stabil'
-            : 'Koneksi Aktif';
+            ? 'Lokal'
+            : 'Aktif';
 
   const connectionColor =
     connectionState === 'valid'
@@ -185,15 +185,15 @@ export function AppShell(): React.ReactElement {
     >
       <header
         style={{
-          minHeight: '52px',
-          padding: '8px 16px',
+          minHeight: '48px',
+          padding: '7px 12px',
           backgroundColor: 'var(--bg-card)',
           borderBottom: '1px solid var(--border-light)',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
           flexWrap: 'wrap',
-          gap: '8px',
+          gap: '6px',
           flexShrink: 0,
           position: 'relative',
           zIndex: 50,
@@ -204,13 +204,13 @@ export function AppShell(): React.ReactElement {
           style={{
             display: 'flex',
             alignItems: 'center',
-            gap: '10px',
+            gap: '8px',
             minWidth: 0,
             maxWidth: '100%',
             flexWrap: 'wrap',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '7px', flexShrink: 0 }}>
             <svg
               width="18"
               height="18"
@@ -239,7 +239,7 @@ export function AppShell(): React.ReactElement {
         </div>
 
         {/* Right: Theme Switcher, Audit, Mode, API, Reset */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
           {swUpdateReg && (
             <button
               type="button"
@@ -248,7 +248,7 @@ export function AppShell(): React.ReactElement {
                 setTimeout(() => window.location.reload(), 200);
               }}
               style={{
-                padding: '5px 10px',
+                padding: '4px 9px',
                 borderRadius: '6px',
                 border: '1px solid #2563eb',
                 backgroundColor: 'var(--badge-blue-bg)',
@@ -259,24 +259,29 @@ export function AppShell(): React.ReactElement {
               }}
               title="Versi baru Tabula tersedia. Klik untuk memuat ulang."
             >
-              Versi Baru Tersedia · Muat Ulang
+              Muat Ulang
             </button>
           )}
-          {/* Light / Dark Theme Toggle Button */}
+          {/* Compact Icon-Only Light / Dark Theme Toggle Button */}
           <button
             type="button"
             onClick={toggleTheme}
+            aria-label={
+              uiTheme === 'light'
+                ? 'Ubah ke tampilan Hitam (Gelap)'
+                : 'Ubah ke tampilan Putih (Terang)'
+            }
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '6px',
-              padding: '5px 10px',
+              justifyContent: 'center',
+              width: '30px',
+              height: '28px',
+              padding: 0,
               borderRadius: '6px',
               border: '1px solid var(--border-strong)',
               backgroundColor: 'var(--bg-card)',
               color: 'var(--text-secondary)',
-              fontSize: '12px',
-              fontWeight: 500,
               cursor: 'pointer',
             }}
             title={
@@ -313,7 +318,6 @@ export function AppShell(): React.ReactElement {
                 <path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42" />
               </svg>
             )}
-            <span>{uiTheme === 'light' ? 'Hitam' : 'Putih'}</span>
           </button>
 
           <button
@@ -322,20 +326,21 @@ export function AppShell(): React.ReactElement {
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '6px',
-              padding: '5px 11px',
+              gap: '5px',
+              padding: '4px 9px',
+              height: '28px',
               borderRadius: '6px',
               border: '1px solid var(--border-strong)',
               backgroundColor: 'var(--bg-card)',
               color: 'var(--text-secondary)',
-              fontSize: '12px',
+              fontSize: '11.5px',
               fontWeight: 500,
               cursor: 'pointer',
             }}
             title="Panel Audit Performa, Keamanan Privasi & Akurasi Sistem"
           >
             <span>
-              Audit Sistem {completedTurns > 0 ? `(${completedTurns})` : ''}
+              Audit Sistem{completedTurns > 0 ? ` (${completedTurns})` : ''}
             </span>
           </button>
 
@@ -358,12 +363,12 @@ export function AppShell(): React.ReactElement {
                   type="button"
                   onClick={() => setSelectedModel(m.id as DeepSeekModelOptionId)}
                   style={{
-                    padding: '4px 10px',
+                    padding: '3px 8px',
                     borderRadius: '4px',
                     border: 'none',
                     backgroundColor: active ? 'var(--bg-card)' : 'transparent',
                     color: active ? 'var(--text-primary)' : 'var(--text-muted)',
-                    fontSize: '12px',
+                    fontSize: '11.5px',
                     fontWeight: active ? 600 : 500,
                     cursor: 'pointer',
                   }}
@@ -384,13 +389,14 @@ export function AppShell(): React.ReactElement {
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '6px',
-              padding: '5px 11px',
+              gap: '5px',
+              padding: '4px 9px',
+              height: '28px',
               borderRadius: '6px',
               border: '1px solid var(--border-strong)',
               backgroundColor: 'var(--bg-card)',
               color: 'var(--text-secondary)',
-              fontSize: '12px',
+              fontSize: '11.5px',
               fontWeight: 500,
               cursor: 'pointer',
             }}
@@ -415,9 +421,10 @@ export function AppShell(): React.ReactElement {
           <div
             style={{
               position: 'absolute',
-              top: '56px',
-              right: '20px',
-              width: '360px',
+              top: '54px',
+              right: '12px',
+              width: 'min(360px, calc(100vw - 24px))',
+              boxSizing: 'border-box',
               padding: '16px',
               borderRadius: '10px',
               backgroundColor: 'var(--bg-card)',

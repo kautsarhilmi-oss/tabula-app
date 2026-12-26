@@ -1,29 +1,27 @@
 import { expect, test } from '@playwright/test';
 
 test.describe('Tabula End-to-End Smoke Test', () => {
-  test('loads DuckDB-WASM, uploads CSV, runs SQL, resets workspace, and restores last session', async ({
+  test('supports typing directly before upload, loads CSV, runs SQL, resets, and restores session', async ({
     page,
   }) => {
     await page.goto('/');
 
-    // 1. Verify clean landing screen without removed demo/+2/Shift+Enter clutter
+    // 1. Verify clean landing screen AND unlocked chat input before any upload
     await expect(page.getByText('Tabula', { exact: true })).toBeVisible();
     const chooseFileBtn = page.getByRole('button', {
       name: /Pilih Excel \/ CSV \/ Parquet \/ JSON/i,
     });
-    await expect(chooseFileBtn).toBeVisible();
     await expect(chooseFileBtn).toBeEnabled({ timeout: 25_000 });
-    await expect(page.getByRole('button', { name: /Coba dengan Data Contoh/i })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: /Mode Demo Sidang/i })).toHaveCount(0);
-    await expect(page.getByText(/Shift\+Enter baris baru/i)).toHaveCount(0);
 
-    // 2. Upload real dataset into in-browser DuckDB-WASM
-    const fileChooserPromise = page.waitForEvent('filechooser');
-    await chooseFileBtn.click();
-    const fileChooser = await fileChooserPromise;
-    await fileChooser.setFiles('datasets/DATASET_UJI_LENGKAP_TESIS.csv');
+    const chatBox = page.getByPlaceholder(/Ketik perintah atau 'coba data contoh'/i);
+    await expect(chatBox).toBeVisible();
+    await expect(chatBox).toBeEnabled();
 
-    // 3. Verify Dataset Overview card and Parquet/CSV header export buttons render cleanly
+    // 2. Type natural-language command directly into chat without uploading a file first
+    await chatBox.fill('coba dengan data contoh');
+    await page.getByRole('button', { name: 'Jalankan', exact: true }).click();
+
+    // 3. Verify DuckDB-WASM automatically materialized the dataset & rendered Ringkasan Tabel
     await expect(page.getByText('Ringkasan Tabel')).toBeVisible({ timeout: 20_000 });
     await expect(page.getByRole('button', { name: 'Parquet', exact: true })).toBeVisible();
 
@@ -37,7 +35,7 @@ test.describe('Tabula End-to-End Smoke Test', () => {
     // 5. Click Reset and verify "Pulihkan Sesi Terakhir" recovers the dataset from IndexedDB
     await page.getByRole('button', { name: 'Reset', exact: true }).click();
     const restoreBtn = page.getByRole('button', {
-      name: /Pulihkan Sesi Terakhir \(DATASET_UJI_LENGKAP_TESIS\.csv\)/i,
+      name: /Pulihkan Sesi Terakhir \(data_pelanggan_contoh\.csv\)/i,
     });
     await expect(restoreBtn).toBeVisible({ timeout: 15_000 });
     await expect(restoreBtn).toBeEnabled({ timeout: 25_000 });

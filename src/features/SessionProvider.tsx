@@ -48,7 +48,11 @@ import {
 } from '../core/duckdb/initDuckDB';
 import { listTables } from '../core/duckdb/listTables';
 import { extractArrowRowsNormalized } from '../core/duckdb/runSQL';
-import { createSampleCsvFile } from '../core/duckdb/sampleDataset';
+import {
+  createSampleCsvFile,
+  resolveZeroTableIntent,
+} from '../core/duckdb/sampleDataset';
+import { extractPastedTabularFile } from '../core/parsing/detectPastedTable';
 import {
   downloadChartsAsExcelWorkbook,
   downloadExcelWorkbook,
@@ -983,16 +987,49 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
         return;
       }
 
+      let displayedUserContent = trimmed;
+      let agentPromptContent = trimmed;
+      let rawDatasetBytes = uploadMetadata?.fileSize ?? 0;
+
+      // 1. Check if the message contains pasted tabular rows (from Excel, Google Sheets, CSV, or Markdown table)
+      const pastedTable = extractPastedTabularFile(trimmed);
+      if (pastedTable) {
+        const existingBeforePaste = await listTables(dbSession);
+        await uploadFile(pastedTable.file, existingBeforePaste.length > 0);
+        rawDatasetBytes = pastedTable.file.size;
+        displayedUserContent = pastedTable.remainingPrompt
+          ? `${pastedTable.remainingPrompt}\n\n[Tabel ditempel: ${pastedTable.rowCountEstimate} baris × ${pastedTable.columnCount} kolom]`
+          : `Analisis data tabel yang ditempel (${pastedTable.rowCountEstimate} baris × ${pastedTable.columnCount} kolom)`;
+        agentPromptContent =
+          pastedTable.remainingPrompt ||
+          'Audit kebersihan data dan sajikan ringkasan statistik deskriptif pada tabel yang baru ditempel ini.';
+      } else {
+        // 2. If no table is loaded yet, check natural-language starter intents ("coba data contoh", "buktikan ke dosen", "buatkan data simulasi")
+        const existingTables = await listTables(dbSession);
+        if (existingTables.length === 0) {
+          const zeroIntent = resolveZeroTableIntent(trimmed);
+          if (zeroIntent) {
+            await uploadFile(zeroIntent.file, false);
+            rawDatasetBytes = zeroIntent.file.size;
+            agentPromptContent = zeroIntent.effectivePrompt;
+          }
+        }
+      }
+
       const turnStartMs = performance.now();
       const turnTracesCollected: ToolCallTrace[] = [];
-      const rawDatasetBytes = uploadMetadata?.fileSize ?? 0;
       const activeAblationSnapshot: AblationConfig = { ...ablationConfig };
 
       const userMessage: ChatMessage = {
         id: `msg_user_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         role: 'user',
-        content: trimmed,
+        content: displayedUserContent,
         createdAt: new Date().toISOString(),
+      };
+
+      const agentUserMessage: ChatMessage = {
+        ...userMessage,
+        content: agentPromptContent,
       };
 
       const assistantId = `msg_assistant_${Date.now() + 1}_${Math.random().toString(36).slice(2, 6)}`;
@@ -1007,8 +1044,8 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
         traces: [],
       };
 
-      const conversationForTurn = [...messagesRef.current, userMessage];
-      const initialTurnMessages = [...conversationForTurn, placeholderAssistant];
+      const conversationForAgent = [...messagesRef.current, agentUserMessage];
+      const initialTurnMessages = [...messagesRef.current, userMessage, placeholderAssistant];
       messagesRef.current = initialTurnMessages;
       setMessages(initialTurnMessages);
       setIsStreaming(true);
@@ -1019,7 +1056,7 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
       try {
         await runAgentTurn({
           session: dbSession,
-          messages: conversationForTurn,
+          messages: conversationForAgent,
           ablationConfig: activeAblationSnapshot,
           traceBuffer: traceBufferRef.current,
           abortSignal: controller.signal,
@@ -1199,6 +1236,7 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
       apiKeyOverride,
       dbSession,
       selectedModel,
+      uploadFile,
       uploadMetadata?.fileSize,
     ]
   );

@@ -1,4 +1,5 @@
 import React, { useCallback, useRef, useState } from 'react';
+import { extractPastedTabularFile } from '../../core/parsing/detectPastedTable';
 import { useSession } from '../SessionProvider';
 import { UploadStatus } from '../upload/UploadStatus';
 import { UploadZone } from '../upload/UploadZone';
@@ -98,6 +99,37 @@ export function ChatInput({
       void onSend(promptText);
     },
     [disabled, onSend]
+  );
+
+  const handlePasteOnTextarea = useCallback(
+    async (e: React.ClipboardEvent<HTMLTextAreaElement>): Promise<void> => {
+      if (!isDbReady) return;
+      const clipFiles = e.clipboardData?.files;
+      if (clipFiles && clipFiles.length > 0) {
+        e.preventDefault();
+        const shouldAppend = tables.length > 0;
+        for (let i = 0; i < clipFiles.length; i += 1) {
+          const f = clipFiles[i];
+          if (f) {
+            await (shouldAppend || i > 0 ? appendUploadFile(f) : uploadFile(f));
+          }
+        }
+        return;
+      }
+
+      // If textarea is currently empty and user pastes a pure Excel/Sheets TSV or CSV table block, load it directly as a table!
+      if (!input.trim()) {
+        const plain = e.clipboardData?.getData('text/plain') ?? '';
+        const detected = extractPastedTabularFile(plain);
+        if (detected && !detected.remainingPrompt) {
+          e.preventDefault();
+          await (tables.length > 0
+            ? appendUploadFile(detected.file)
+            : uploadFile(detected.file));
+        }
+      }
+    },
+    [appendUploadFile, input, isDbReady, tables.length, uploadFile]
   );
 
   return (
@@ -299,12 +331,15 @@ export function ChatInput({
               e.target.style.height = `${Math.min(e.target.scrollHeight, 180)}px`;
             }}
             onKeyDown={handleKeyDown}
+            onPaste={(e) => {
+              void handlePasteOnTextarea(e);
+            }}
             placeholder={
               tables.length === 0
-                ? 'Unggah berkas CSV atau Excel terlebih dahulu...'
+                ? "Ketik perintah atau 'coba data contoh'..."
                 : isStreaming
-                  ? 'Sedang memproses... Tulis perintah berikutnya untuk ditambahkan ke antrian...'
-                  : 'Tulis pertanyaan analisis data, filter tabel, atau buat grafik...'
+                  ? 'Tulis perintah berikutnya ke antrian...'
+                  : 'Tulis pertanyaan analisis atau buat grafik...'
             }
             disabled={disabled}
             rows={1}
@@ -318,6 +353,8 @@ export function ChatInput({
               lineHeight: 1.5,
               resize: 'none',
               maxHeight: '180px',
+              overflowY:
+                input.includes('\n') || input.length > 72 ? 'auto' : 'hidden',
               padding: '5px 6px',
               fontFamily: 'inherit',
             }}

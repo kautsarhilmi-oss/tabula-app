@@ -651,7 +651,7 @@ export function ChatPanel(): React.ReactElement {
     [appendUploadFile, isDbReady, uploadFile]
   );
 
-  const canChat = isDbReady && tables.length > 0;
+  const canChat = isDbReady && !isUploading;
 
   return (
     <div

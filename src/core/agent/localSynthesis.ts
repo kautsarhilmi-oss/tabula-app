@@ -407,7 +407,40 @@ export async function runDeterministicLocalSynthesis(
 
   const schema = activeSchemas[0];
   if (!schema) {
-    return 'Silakan unggah file CSV atau Excel terlebih dahulu untuk mulai menganalisis data.';
+    const askLower = userPrompt.toLowerCase();
+    const zeroTableSuggestions = [
+      'Coba dengan data contoh',
+      'Buktikan uji statistik & verifikasi angka ke dosen pembimbing',
+      'Buatkan data simulasi penjualan 120 baris',
+    ];
+    const sugBlock = `\n\n\`\`\`suggestions\n${JSON.stringify(zeroTableSuggestions, null, 2)}\n\`\`\``;
+
+    if (/\b(privasi|aman|keamanan|server|bocor|rahasia|pii|nik|email|gdpr|uu pdp)\b/i.test(askLower)) {
+      return (
+        `Data Anda **100% diproses di dalam memori browser perangkat Anda** menggunakan mesin kolumnar lokal:\n\n` +
+        `- **0 Baris Mentah Keluar**: Berkas Excel, CSV, Parquet, atau JSON tidak pernah diunggah ke server penyimpanan luar.\n` +
+        `- **Sensor Identitas Otomatis (PII Shield)**: Kolom sensitif seperti \`NIK\`, \`email\`, \`nomor telepon\`, maupun ID unik pelanggan otomatis disamarkan di browser.\n` +
+        `- **Verifikasi Angka 3-Tingkat**: Setiap klaim angka pada laporan diaudit ulang terhadap hasil hitung asli database lokal sebelum ditampilkan.\n\n` +
+        `Anda bisa langsung **memilih berkas**, **copy-paste tabel dari Excel/Sheets ke kotak chat**, atau klik salah satu perintah di bawah:${sugBlock}`
+      );
+    }
+
+    if (/\b(format|file|berkas|ukuran|dukung|support|excel|parquet|json|csv|paste|tempel)\b/i.test(askLower)) {
+      return (
+        `**Tabula** mendukung berbagai cara memasukkan data tanpa konfigurasi rumit:\n\n` +
+        `1. **Unggah / Tarik Berkas**: \`.xlsx\`, \`.xls\`, \`.csv\`, \`.tsv\`, \`.parquet\`, \`.json\`, dan \`.ndjson\`.\n` +
+        `2. **Copy-Paste Langsung**: Salin blok tabel dari Excel atau Google Sheets lalu tempel (*paste*) langsung ke kotak chat di bawah.\n` +
+        `3. **Data Contoh & Simulasi Otomatis**: Ketik *"coba dengan data contoh"* atau *"buatkan data simulasi penjualan 120 baris"*.${sugBlock}`
+      );
+    }
+
+    return (
+      `Halo! Saya **Tabula**, asisten analisis data lokal yang memproses tabel langsung di browser Anda dengan verifikasi angka otomatis.\n\n` +
+      `Saat ini belum ada tabel yang dibuka. Anda dapat:\n` +
+      `- Mengunggah berkas **Excel, CSV, Parquet, atau JSON** lewat tombol **+**,\n` +
+      `- **Copy-paste** potongan tabel langsung dari Excel / Google Sheets ke kotak ketik ini, atau\n` +
+      `- Langsung ketik / pilih salah satu skenario siap pakai di bawah:${sugBlock}`
+    );
   }
 
   const isId = detectIndonesianLanguage(userPrompt);
