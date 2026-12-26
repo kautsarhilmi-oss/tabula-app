@@ -42,7 +42,14 @@ test.describe('Tabula End-to-End Smoke Test', () => {
     await restoreBtn.click();
     await expect(page.getByText('Ringkasan Tabel')).toBeVisible({ timeout: 20_000 });
 
-    // 6. Open Audit Sistem modal and verify PDF export button is accessible
+    // 6. Switch to Dashboard BI Studio and verify auto-generated KPIs, Global Slicers, and Connectors
+    await page.getByRole('button', { name: 'Dashboard BI', exact: true }).click();
+    await expect(page.getByText('Total Rekaman')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText('Filter Slicer:')).toBeVisible();
+    await page.getByRole('button', { name: /Sumber Data & Auto-Refresh/i }).click();
+    await expect(page.getByText(/Konektor Sumber Data Langsung/i)).toBeVisible();
+
+    // 7. Open Audit Sistem modal and verify PDF export button is accessible
     await page.getByRole('button', { name: /Audit Sistem/i }).click();
     await expect(
       page.getByText('Audit Performa, Keamanan Privasi & Akurasi Sistem')

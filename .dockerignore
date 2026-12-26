@@ -1,0 +1,12 @@
+node_modules
+dist
+.git
+.github
+e2e
+playwright-report
+test-results
+benchmark-results
+docs
+*.tsbuildinfo
+.env
+.env.*

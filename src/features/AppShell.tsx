@@ -1,4 +1,8 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import {
+  decodeShareableDashboardHash,
+  type SharedDashboardPayload,
+} from '../core/bi/workspaces';
 import { DEEPSEEK_MODELS, type DeepSeekModelOptionId } from '../core/constants';
 import {
   checkGeminiKeyHealth,
@@ -8,10 +12,13 @@ import {
   type GeminiKeyHealth,
 } from '../core/deepseek/client';
 import { ChatPanel } from './chat/ChatPanel';
+import { ErrorBoundary } from './ErrorBoundary';
 import { DeleteSessionButton } from './session/DeleteSessionButton';
 import { SessionInfo } from './session/SessionInfo';
 import { useSession } from './SessionProvider';
 import { TracePanel } from './trace/TracePanel';
+
+const DashboardStudio = lazy(() => import('./bi/DashboardStudio'));
 
 export function AppShell(): React.ReactElement {
   const {
@@ -22,6 +29,14 @@ export function AppShell(): React.ReactElement {
     messages,
   } = useSession();
 
+  const [sharedPayload, setSharedPayload] = useState<SharedDashboardPayload | null>(() =>
+    typeof window !== 'undefined' ? decodeShareableDashboardHash(window.location.hash) : null
+  );
+  const [activeView, setActiveView] = useState<'chat' | 'bi'>(() =>
+    typeof window !== 'undefined' && decodeShareableDashboardHash(window.location.hash)
+      ? 'bi'
+      : 'chat'
+  );
   const [showKeyModal, setShowKeyModal] = useState<boolean>(false);
   const [showEvalModal, setShowEvalModal] = useState<boolean>(false);
   const [draftKey, setDraftKey] = useState<string>(apiKeyOverride);
@@ -33,6 +48,18 @@ export function AppShell(): React.ReactElement {
     }
   });
   const keyFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const onHashChange = (): void => {
+      const parsed = decodeShareableDashboardHash(window.location.hash);
+      if (parsed) {
+        setSharedPayload(parsed);
+        setActiveView('bi');
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', uiTheme);
@@ -267,6 +294,49 @@ export function AppShell(): React.ReactElement {
             >
               Tabula
             </span>
+          </div>
+          <div
+            style={{
+              display: 'inline-flex',
+              gap: '2px',
+              padding: '2px',
+              borderRadius: '6px',
+              backgroundColor: 'var(--bg-subtle)',
+              border: '1px solid var(--border-light)',
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => setActiveView('chat')}
+              style={{
+                padding: '3px 9px',
+                borderRadius: '4px',
+                border: 'none',
+                backgroundColor: activeView === 'chat' ? 'var(--bg-card)' : 'transparent',
+                color: activeView === 'chat' ? 'var(--text-primary)' : 'var(--text-muted)',
+                fontSize: '11.5px',
+                fontWeight: activeView === 'chat' ? 600 : 500,
+                cursor: 'pointer',
+              }}
+            >
+              Chat
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveView('bi')}
+              style={{
+                padding: '3px 9px',
+                borderRadius: '4px',
+                border: 'none',
+                backgroundColor: activeView === 'bi' ? 'var(--bg-card)' : 'transparent',
+                color: activeView === 'bi' ? '#2563eb' : 'var(--text-muted)',
+                fontSize: '11.5px',
+                fontWeight: activeView === 'bi' ? 600 : 500,
+                cursor: 'pointer',
+              }}
+            >
+              Dashboard BI
+            </button>
           </div>
           <SessionInfo />
         </div>
@@ -663,7 +733,29 @@ export function AppShell(): React.ReactElement {
           overflow: 'hidden',
         }}
       >
-        <ChatPanel />
+        {activeView === 'bi' ? (
+          <ErrorBoundary>
+            <Suspense
+              fallback={
+                <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)', fontSize: '13px' }}>
+                  Memuat Dashboard BI Studio...
+                </div>
+              }
+            >
+              <DashboardStudio
+                sharedPayload={sharedPayload}
+                onExitSharedView={() => {
+                  setSharedPayload(null);
+                  if (window.location.hash.startsWith('#share=')) {
+                    window.history.replaceState(null, '', window.location.pathname);
+                  }
+                }}
+              />
+            </Suspense>
+          </ErrorBoundary>
+        ) : (
+          <ChatPanel />
+        )}
         <TracePanel
           isOpen={showEvalModal}
           onClose={() => setShowEvalModal(false)}

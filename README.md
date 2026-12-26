@@ -21,7 +21,9 @@ Seluruh berkas data pengguna (`.csv`, `.tsv`, `.xlsx`, `.xls`, `.parquet`, `.jso
 - **Analitik Mendalam & Peramalan Lokal:**
   Audit kualitas data & pagar pencilan Tukey ($1.5\times\text{IQR}$), matriks korelasi Pearson ($r$), uji hipotesis inferensial (*Welch's two-sample t-test*, *Cohen's d*, koreksi *Benjamini–Hochberg FDR*), *Pivot Table* interaktif, *Guided Multi-Table JOIN Builder* (`INNER` / `LEFT` / `FULL OUTER`), serta peramalan tren regresi linear lokal (`REGR_SLOPE` / `REGR_R2`).
 - **Visualisasi, Persistensi Workspace & Ekspor Multi-Format:**
-  Grafik SVG interaktif, pratinjau tabel terpaginasi, konsol SQL + riwayat query agen, persistensi sesi & berkas lokal berbasis IndexedDB, *Mode Demo Sidang 1-Klik*, serta ekspor ke **Apache Parquet (`.parquet`)**, **Buku Kerja Excel (`.xlsx` + Audit + Grafik)**, **CSV Bersih**, dan **Laporan PDF / Word bergambar Grafik SVG**.
+  Grafik SVG interaktif, pratinjau tabel terpaginasi, konsol SQL + riwayat query agen, persistensi sesi & berkas lokal berbasis IndexedDB, *copy-paste* tabel langsung dari Excel/Google Sheets, serta ekspor ke **Apache Parquet (`.parquet`)**, **Buku Kerja Excel (`.xlsx` + Audit + Grafik)**, **CSV Bersih**, **Salin Ringkasan WA/Email**, dan **Laporan PDF / Word visual**.
+- **Tabula BI Studio & Edisi Self-Hosted Enterprise (v2):**
+  Kanvas **Dashboard BI Interaktif** (KPI Card, grafik Bar/Line/Pie dengan **Global Slicer & Cross-Filtering**, builder widget, simpan/muat template `.json`), **Konektor Live REST JSON API / CSV URL / PostgreSQL Read-Only** + **Auto-Refresh**, **Multi-Workspace & Peran Editor/Viewer**, **White-Label Kop Laporan PDF**, tautan **Share Read-Only Viewer**, serta paket **On-Premise Docker** (`docker compose up -d` — lihat `docs/ENTERPRISE_SELF_HOSTED.md`).
 
 ---
 

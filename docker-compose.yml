@@ -1,0 +1,25 @@
+services:
+  tabula-enterprise:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: tabula-enterprise
+    restart: unless-stopped
+    ports:
+      - "${TABULA_PORT:-8080}:8080"
+    environment:
+      NODE_ENV: production
+      PORT: 8080
+      TABULA_COMPANY_NAME: "${TABULA_COMPANY_NAME:-Tabula Enterprise BI}"
+      # Optional AI provider keys (kept 100% server-side; zero raw rows sent)
+      GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
+      GROQ_API_KEY: "${GROQ_API_KEY:-}"
+      DEEPSEEK_API_KEY: "${DEEPSEEK_API_KEY:-}"
+      OPENROUTER_API_KEY: "${OPENROUTER_API_KEY:-}"
+      # Optional Read-Only PostgreSQL connection string for live BI dashboards
+      DATABASE_URL: "${DATABASE_URL:-}"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
