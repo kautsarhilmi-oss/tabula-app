@@ -59,7 +59,6 @@ export default defineConfig({
         manualChunks(id) {
           if (id.includes('@duckdb/duckdb-wasm')) return 'vendor-duckdb';
           if (id.includes('/node_modules/@xlsxflow/')) return 'vendor-excel';
-          if (id.includes('/node_modules/mermaid/')) return 'vendor-charts';
           if (id.includes('/node_modules/react/')) return 'vendor-react';
           if (
             id.includes('/node_modules/@ai-sdk/') ||

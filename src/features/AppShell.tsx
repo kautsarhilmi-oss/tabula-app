@@ -59,6 +59,25 @@ export function AppShell(): React.ReactElement {
   );
   const [serverProxyConfigured, setServerProxyConfigured] = useState<boolean>(false);
   const [swUpdateReg, setSwUpdateReg] = useState<ServiceWorkerRegistration | null>(null);
+  const [isOffline, setIsOffline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? !navigator.onLine : false
+  );
+
+  useEffect(() => {
+    const handleOffline = (): void => setIsOffline(true);
+    const handleOnline = (): void => {
+      setIsOffline(false);
+      void checkServerProxyStatus().then((st) => {
+        setServerProxyConfigured(st.configured);
+      });
+    };
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
+    return () => {
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, []);
 
   useEffect(() => {
     const onSwUpdate = (e: Event): void => {
@@ -72,6 +91,7 @@ export function AppShell(): React.ReactElement {
   }, []);
 
   useEffect(() => {
+    if (isOffline) return;
     let cancelled = false;
     void checkServerProxyStatus().then((st) => {
       if (!cancelled) {
@@ -81,11 +101,15 @@ export function AppShell(): React.ReactElement {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [isOffline]);
 
   useEffect(() => {
     if (!hasValidKey) {
       setGeminiHealth('invalid');
+      return;
+    }
+    if (isOffline) {
+      setGeminiHealth('unreachable');
       return;
     }
     if (!isGeminiProvider) {
@@ -102,49 +126,58 @@ export function AppShell(): React.ReactElement {
     return () => {
       cancelled = true;
     };
-  }, [effectiveKey, hasValidKey, isGeminiProvider]);
+  }, [effectiveKey, hasValidKey, isGeminiProvider, isOffline]);
 
   const connectionState:
+    | 'offline'
     | 'missing'
     | 'checking'
     | 'invalid'
     | 'unreachable'
-    | 'valid' = !hasValidKey
-    ? serverProxyConfigured
-      ? 'valid'
-      : 'missing'
-    : isGeminiProvider
-      ? geminiHealth
-      : 'valid';
+    | 'valid' = isOffline
+    ? 'offline'
+    : !hasValidKey
+      ? serverProxyConfigured
+        ? 'valid'
+        : 'missing'
+      : isGeminiProvider
+        ? geminiHealth
+        : 'valid';
 
   const connectionLabel =
-    connectionState === 'missing'
-      ? 'API'
-      : connectionState === 'checking'
-        ? 'Memeriksa...'
-        : connectionState === 'invalid'
-          ? 'API Ditolak'
-          : connectionState === 'unreachable'
-            ? 'Lokal'
-            : 'Aktif';
+    connectionState === 'offline'
+      ? 'Offline · Lokal'
+      : connectionState === 'missing'
+        ? 'API'
+        : connectionState === 'checking'
+          ? 'Memeriksa...'
+          : connectionState === 'invalid'
+            ? 'API Ditolak'
+            : connectionState === 'unreachable'
+              ? 'Lokal'
+              : 'Aktif';
 
   const connectionColor =
     connectionState === 'valid'
       ? '#16a34a'
-      : connectionState === 'invalid'
-        ? '#dc2626'
-        : '#d97706';
+      : connectionState === 'offline'
+        ? '#0d9488'
+        : connectionState === 'invalid'
+          ? '#dc2626'
+          : '#d97706';
 
   const connectionTitle =
-    connectionState === 'valid'
-      ? `Koneksi API terverifikasi (${effectiveProvider})`
-      : connectionState === 'invalid'
-        ? 'Kunci API ditolak server. Analisis tetap berjalan 100% lokal. Klik untuk mengganti kunci.'
-        : connectionState === 'unreachable'
-          ? 'Server API belum bisa dihubungi. Analisis tetap berjalan lokal.'
-          : connectionState === 'checking'
-            ? 'Sedang memeriksa kunci API...'
-            : 'Atur kunci koneksi layanan bahasa';
+    connectionState === 'offline'
+      ? 'Perangkat sedang offline. Analisis DuckDB-WASM, SQL, pembersihan data, dan ekspor tetap berjalan 100% lokal di browser.'
+      : connectionState === 'valid'
+        ? `Koneksi API terverifikasi (${effectiveProvider})`
+        : connectionState === 'invalid'
+          ? 'Kunci API ditolak server. Analisis tetap berjalan 100% lokal. Klik untuk mengganti kunci.'
+          : connectionState === 'unreachable'
+            ? 'Server API belum bisa dihubungi. Analisis tetap berjalan lokal.'
+            : connectionState === 'checking'
+              ? 'Sedang memeriksa kunci API...'
+              : 'Atur kunci koneksi layanan bahasa';
 
   const completedTurns = messages.filter(
     (m) => m.role === 'assistant' && !m.isStreaming && m.content.trim().length > 0
@@ -603,6 +636,24 @@ export function AppShell(): React.ReactElement {
           </div>
         )}
       </header>
+
+      {isOffline && (
+        <div
+          role="status"
+          style={{
+            padding: '5px 14px',
+            backgroundColor: 'var(--badge-blue-bg)',
+            borderBottom: '1px solid var(--badge-blue-border)',
+            color: 'var(--badge-blue-text)',
+            fontSize: '11.5px',
+            fontWeight: 500,
+            textAlign: 'center',
+            flexShrink: 0,
+          }}
+        >
+          Mode Lokal (Offline) — Olah data, SQL, pembersihan tabel, dan ekspor tetap berjalan 100% di browser tanpa internet.
+        </div>
+      )}
 
       <main
         style={{
