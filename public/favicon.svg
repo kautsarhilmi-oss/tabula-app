@@ -1,8 +1,32 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <rect width="64" height="64" rx="14" fill="#2563EB"/>
-  <rect x="14" y="16" width="36" height="32" rx="4" stroke="#FFFFFF" stroke-width="3.5"/>
-  <line x1="14" y1="26" x2="50" y2="26" stroke="#FFFFFF" stroke-width="3.5"/>
-  <line x1="27" y1="26" x2="27" y2="48" stroke="#FFFFFF" stroke-width="3.5"/>
-  <rect x="33" y="37" width="4" height="6" rx="1" fill="#93C5FD"/>
-  <rect x="40" y="32" width="4" height="11" rx="1" fill="#FFFFFF"/>
+  <defs>
+    <linearGradient id="tabulaFavBg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0b192c"/>
+      <stop offset="52%" stop-color="#0f2940"/>
+      <stop offset="100%" stop-color="#0d3b46"/>
+    </linearGradient>
+    <radialGradient id="tabulaFavGlow" cx="76%" cy="26%" r="62%">
+      <stop offset="0%" stop-color="#2dd4bf" stop-opacity="0.34"/>
+      <stop offset="55%" stop-color="#2563eb" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#0b192c" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="tabulaFavTop" x1="12" y1="16" x2="43" y2="25" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#e0f7fa"/>
+    </linearGradient>
+    <linearGradient id="tabulaFavStem" x1="30.5" y1="27" x2="30.5" y2="51" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#cbd5e1"/>
+    </linearGradient>
+    <linearGradient id="tabulaFavSpark" x1="41" y1="13" x2="53" y2="26" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34d399"/>
+      <stop offset="50%" stop-color="#2dd4bf"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#tabulaFavBg)"/>
+  <rect width="64" height="64" rx="14" fill="url(#tabulaFavGlow)"/>
+  <path d="M14.5 16 H40.0 C41.5 16 42.4 17.5 41.8 18.8 L39.8 23.3 C39.4 24.2 38.5 24.8 37.5 24.8 H14.5 C13.1 24.8 12 23.7 12 22.3 V18.5 C12 17.1 13.1 16 14.5 16 Z" fill="url(#tabulaFavTop)"/>
+  <path d="M25.6 31.0 C25.6 30.0 26.2 29.1 27.1 28.7 L32.7 26.4 C34.0 25.8 35.4 26.8 35.4 28.2 V47.3 C35.4 48.8 34.2 50.0 32.7 50.0 H28.3 C26.8 50.0 25.6 48.8 25.6 47.3 Z" fill="url(#tabulaFavStem)"/>
+  <path d="M46.6 13.6 C47.3 17.4 49.0 19.1 52.8 19.8 C49.0 20.5 47.3 22.2 46.6 26.0 C45.9 22.2 44.2 20.5 40.4 19.8 C44.2 19.1 45.9 17.4 46.6 13.6 Z" fill="url(#tabulaFavSpark)"/>
 </svg>
