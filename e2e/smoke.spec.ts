@@ -32,14 +32,19 @@ test.describe('Tabula End-to-End Smoke Test', () => {
     await runSqlBtn.click();
     await expect(page.getByText(/Selesai dalam/i)).toBeVisible({ timeout: 10_000 });
 
-    // 5. Click Reset and verify "Pulihkan Sesi Terakhir" recovers the dataset from IndexedDB
-    await page.getByRole('button', { name: 'Reset', exact: true }).click();
+    // 5. Click "+ Baru" (archives session automatically) and verify History Drawer restores the saved session
+    await page.getByRole('button', { name: '+ Baru', exact: true }).click();
     const restoreBtn = page.getByRole('button', {
       name: /Pulihkan Sesi Terakhir \(data_pelanggan_contoh\.csv\)/i,
     });
     await expect(restoreBtn).toBeVisible({ timeout: 15_000 });
     await expect(restoreBtn).toBeEnabled({ timeout: 25_000 });
-    await restoreBtn.click();
+
+    // Open the mobile-friendly History Drawer and click the auto-saved session to restore it
+    await page.getByRole('button', { name: /Buka Riwayat Analisis/i }).click();
+    const historyDialog = page.getByRole('dialog', { name: 'Riwayat Analisis' });
+    await expect(historyDialog).toBeVisible();
+    await historyDialog.getByRole('button', { name: /data_pelanggan_contoh\.csv/i }).first().click();
     await expect(page.getByText('Ringkasan Tabel')).toBeVisible({ timeout: 20_000 });
 
     // 6. Switch to Dashboard BI Studio and verify auto-generated KPIs, Global Slicers, and Connectors

@@ -22,6 +22,10 @@ import {
   parseDashboardTemplateJson,
 } from './dashboardEngine';
 import {
+  createNewSessionId,
+  deriveSessionTitle,
+} from '../session/historyStore';
+import {
   createWorkspaceProfile,
   decodeShareableDashboardHash,
   encodeShareableDashboardHash,
@@ -274,5 +278,35 @@ describe('Enterprise BI Modules 1-3 (Dashboard Engine, Connectors, Workspaces)',
     const csvText = await companion!.file.text();
     expect(csvText).toContain('kota,target_bulanan_juta,pic_penanggung_jawab,prioritas_wilayah');
     expect(csvText).toContain('Jakarta');
+  });
+
+  it('derives clean titles and unique IDs for local multi-session chat history', () => {
+    const id1 = createNewSessionId();
+    const id2 = createNewSessionId();
+    expect(id1).not.toBe(id2);
+    expect(id1.startsWith('sess_')).toBe(true);
+
+    expect(
+      deriveSessionTitle({
+        messages: [
+          {
+            id: 'm1',
+            role: 'user',
+            content: 'Bandingkan omzet Jakarta dan Surabaya bulan ini',
+            createdAt: '2026-12-27T00:00:00Z',
+          },
+        ],
+        uploadMetadata: null,
+        fileNames: ['sales.csv'],
+      })
+    ).toBe('Bandingkan omzet Jakarta dan Surabaya bulan ini');
+
+    expect(
+      deriveSessionTitle({
+        messages: [],
+        uploadMetadata: null,
+        fileNames: ['laporan_keuangan_q4.xlsx'],
+      })
+    ).toBe('laporan_keuangan_q4.xlsx');
   });
 });

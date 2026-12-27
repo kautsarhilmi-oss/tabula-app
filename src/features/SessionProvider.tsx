@@ -41,12 +41,23 @@ import { ingestCSV, quoteIdent, sanitizeIdentifier } from '../core/duckdb/ingest
 import { ingestExcel } from '../core/duckdb/ingestExcel';
 import { ingestStructuredFile } from '../core/duckdb/ingestStructured';
 import {
+  clearInMemoryFilesOnly,
   clearRememberedFilesInMemory,
   getPersistedSessionFileNames,
+  getRememberedFilesInMemory,
   initDuckDB,
   rememberUploadedFileInMemory,
   restoreRememberedFiles,
 } from '../core/duckdb/initDuckDB';
+import {
+  createNewSessionId,
+  deleteSavedChatSession,
+  listSavedChatSessions,
+  loadSavedChatSession,
+  renameSavedChatSession,
+  upsertSavedChatSession,
+  type SavedChatSessionSummary,
+} from '../core/session/historyStore';
 import { listTables } from '../core/duckdb/listTables';
 import { extractArrowRowsNormalized } from '../core/duckdb/runSQL';
 import {
@@ -161,6 +172,13 @@ export interface SessionContextValue {
   restoreSession: () => Promise<boolean>;
   purgeSavedSession: () => void;
   deleteSession: () => Promise<void>;
+  activeSessionId: string;
+  savedSessions: SavedChatSessionSummary[];
+  isLoadingHistorySession: boolean;
+  startNewChat: () => Promise<void>;
+  openSavedSession: (sessionId: string) => Promise<boolean>;
+  renameHistorySession: (sessionId: string, newTitle: string) => Promise<void>;
+  deleteHistorySession: (sessionId: string) => Promise<void>;
 }
 
 const SessionContext = createContext<SessionContextValue | null>(null);
@@ -215,14 +233,30 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
   const messagesRef = useRef<ChatMessage[]>([]);
   messagesRef.current = messages;
 
+  const [activeSessionId, setActiveSessionId] = useState<string>(() => createNewSessionId());
+  const activeSessionIdRef = useRef<string>(activeSessionId);
+  activeSessionIdRef.current = activeSessionId;
+  const [savedSessions, setSavedSessions] = useState<SavedChatSessionSummary[]>([]);
+  const [isLoadingHistorySession, setIsLoadingHistorySession] = useState<boolean>(false);
+
   const [savedSessionLabel, setSavedSessionLabel] = useState<string | null>(() =>
     readStoredSnapshotLabel()
   );
 
   const setSessionNotes = useCallback((notes: string): void => setSessionNotesState(notes), []);
 
+  const refreshSavedSessions = useCallback(async (): Promise<void> => {
+    const list = await listSavedChatSessions();
+    setSavedSessions(list);
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
+    void listSavedChatSessions().then((list) => {
+      if (!cancelled) {
+        setSavedSessions(list);
+      }
+    });
     void getPersistedSessionFileNames().then((names) => {
       if (!cancelled && names.length > 0) {
         setSavedSessionLabel((prev) => prev ?? names.join(', '));
@@ -261,7 +295,21 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
     } catch {
       // Local history is best-effort and never interrupts analysis.
     }
-  }, [messages, sessionNotes, uploadMetadata]);
+
+    const sessionIdToSave = activeSessionIdRef.current;
+    const filesInRam = getRememberedFilesInMemory();
+    const timer = window.setTimeout(() => {
+      void upsertSavedChatSession({
+        id: sessionIdToSave,
+        messages: completedMessages,
+        notes: sessionNotes,
+        uploadMetadata,
+        files: filesInRam,
+      }).then(() => refreshSavedSessions());
+    }, 180);
+
+    return () => window.clearTimeout(timer);
+  }, [messages, refreshSavedSessions, sessionNotes, tables.length, uploadMetadata]);
 
   const purgeSavedSession = useCallback((): void => {
     try {
@@ -1465,7 +1513,31 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
     URL.revokeObjectURL(url);
   }, [messages, tableSchemas, uploadMetadata]);
 
+  const flushCurrentSessionToHistory = useCallback(async (): Promise<void> => {
+    const completedMessages = messagesRef.current.filter((m) => !m.isStreaming);
+    const filesInRam = getRememberedFilesInMemory();
+    if (
+      completedMessages.length === 0 &&
+      uploadMetadata === null &&
+      sessionNotes.trim().length === 0 &&
+      filesInRam.length === 0
+    ) {
+      return;
+    }
+    await upsertSavedChatSession({
+      id: activeSessionIdRef.current,
+      messages: completedMessages,
+      notes: sessionNotes,
+      uploadMetadata,
+      files: filesInRam,
+    });
+    await refreshSavedSessions();
+  }, [refreshSavedSessions, sessionNotes, uploadMetadata]);
+
   const deleteSession = useCallback(async (): Promise<void> => {
+    // Archive current conversation & files to multi-session history BEFORE starting fresh
+    await flushCurrentSessionToHistory();
+
     benchmarkAbortRef.current = true;
     setIsRunningBenchmarkSuite(false);
     setBenchmarkProgressLabel(null);
@@ -1479,9 +1551,12 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
     setDbSession(null);
     setIsDbReady(false);
 
-    // Reset clears active DuckDB RAM workspace while archiving the last session in IndexedDB & localStorage
-    // so the user can still recover it via "Pulihkan Sesi Terakhir".
+    // Clears active DuckDB RAM workspace while preserving saved sessions in IndexedDB
     await closeDuckDB(activeSession, { preserveSavedFiles: true });
+
+    const nextId = createNewSessionId();
+    activeSessionIdRef.current = nextId;
+    setActiveSessionId(nextId);
 
     traceBufferRef.current.clear();
     promptQueueRef.current = [];
@@ -1503,7 +1578,157 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
     setIsStreaming(false);
 
     setSessionEpoch((prev) => prev + 1);
-  }, []);
+  }, [flushCurrentSessionToHistory]);
+
+  const startNewChat = useCallback(async (): Promise<void> => {
+    await deleteSession();
+  }, [deleteSession]);
+
+  const openSavedSession = useCallback(
+    async (sessionId: string): Promise<boolean> => {
+      if (isLoadingHistorySession) return false;
+      if (sessionId === activeSessionIdRef.current && (messagesRef.current.length > 0 || tables.length > 0)) {
+        return true;
+      }
+
+      setIsLoadingHistorySession(true);
+      setUploadError(null);
+      try {
+        // Save current active chat before switching
+        await flushCurrentSessionToHistory();
+
+        if (abortControllerRef.current) {
+          abortControllerRef.current.abort();
+          abortControllerRef.current = null;
+        }
+        setIsStreaming(false);
+
+        const loaded = await loadSavedChatSession(sessionId);
+        if (!loaded) {
+          return false;
+        }
+
+        const { record, files } = loaded;
+        activeSessionIdRef.current = record.id;
+        setActiveSessionId(record.id);
+
+        const restoredMessages = (record.messages ?? []).filter(
+          (m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && !m.isStreaming
+        );
+        setMessages(restoredMessages);
+        messagesRef.current = restoredMessages;
+        setSessionNotesState(typeof record.notes === 'string' ? record.notes : '');
+        traceBufferRef.current.clear();
+        setTraces([]);
+        setCanUndoClean(false);
+        setLastCleanResult(null);
+        clearDerivedColumnAuditLog();
+
+        // Reload saved dataset files into active DuckDB-WASM session
+        clearInMemoryFilesOnly();
+        const session = dbSessionRef.current;
+        if (session) {
+          const existing = await listTables(session);
+          for (const table of existing) {
+            await session.conn.query(`DROP TABLE IF EXISTS ${quoteIdent(table.tableName)};`);
+          }
+          clearProfileCache();
+          clearQualityAuditCache();
+
+          if (files.length > 0) {
+            for (const [index, file] of files.entries()) {
+              rememberUploadedFileInMemory(file, undefined, index === 0);
+              const lower = file.name.toLowerCase();
+              const prefix = index > 0 ? `${sanitizeIdentifier(file.name)}_s_${index}_` : '';
+              if (lower.endsWith('.csv') || lower.endsWith('.tsv')) {
+                await ingestCSV(
+                  session,
+                  file,
+                  `${sanitizeIdentifier(file.name)}${prefix ? `_s_${index}` : ''}`
+                );
+              } else if (lower.endsWith('.xlsx') || lower.endsWith('.xls')) {
+                await ingestExcel(session, file, prefix);
+              } else if (
+                lower.endsWith('.parquet') ||
+                lower.endsWith('.json') ||
+                lower.endsWith('.jsonl') ||
+                lower.endsWith('.ndjson')
+              ) {
+                await ingestStructuredFile(
+                  session,
+                  file,
+                  `${sanitizeIdentifier(file.name)}${prefix ? `_s_${index}` : ''}`
+                );
+              }
+            }
+            const restoredTables = await listTables(session);
+            const restoredSchemas = await Promise.all(
+              restoredTables.map((t) => profileTable(session, t.tableName))
+            );
+            setTables(restoredTables);
+            setTableSchemas(restoredSchemas);
+            setUploadMetadata(
+              record.uploadMetadata
+                ? { ...record.uploadMetadata, tables: restoredTables }
+                : {
+                    fileName: files.map((f) => f.name).join(', '),
+                    fileSize: files.reduce((sum, f) => sum + f.size, 0),
+                    sha256: 'restored-local-history',
+                    uploadedAt: record.updatedAt,
+                    tables: restoredTables,
+                  }
+            );
+          } else {
+            setTables([]);
+            setTableSchemas([]);
+            setUploadMetadata(null);
+          }
+        }
+        return true;
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setUploadError(`Gagal membuka riwayat sesi: ${msg}`);
+        return false;
+      } finally {
+        setIsLoadingHistorySession(false);
+      }
+    },
+    [flushCurrentSessionToHistory, isLoadingHistorySession, tables.length]
+  );
+
+  const renameHistorySession = useCallback(
+    async (sessionId: string, newTitle: string): Promise<void> => {
+      await renameSavedChatSession(sessionId, newTitle);
+      await refreshSavedSessions();
+    },
+    [refreshSavedSessions]
+  );
+
+  const deleteHistorySession = useCallback(
+    async (sessionId: string): Promise<void> => {
+      await deleteSavedChatSession(sessionId);
+      await refreshSavedSessions();
+      if (sessionId === activeSessionIdRef.current) {
+        const nextId = createNewSessionId();
+        activeSessionIdRef.current = nextId;
+        setActiveSessionId(nextId);
+        setMessages([]);
+        messagesRef.current = [];
+        setSessionNotesState('');
+        setUploadMetadata(null);
+        setTables([]);
+        setTableSchemas([]);
+        clearInMemoryFilesOnly();
+        if (dbSessionRef.current) {
+          const existing = await listTables(dbSessionRef.current);
+          for (const table of existing) {
+            await dbSessionRef.current.conn.query(`DROP TABLE IF EXISTS ${quoteIdent(table.tableName)};`);
+          }
+        }
+      }
+    },
+    [refreshSavedSessions]
+  );
 
   const value: SessionContextValue = {
     dbSession,
@@ -1560,6 +1785,13 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
     restoreSession,
     purgeSavedSession,
     deleteSession,
+    activeSessionId,
+    savedSessions,
+    isLoadingHistorySession,
+    startNewChat,
+    openSavedSession,
+    renameHistorySession,
+    deleteHistorySession,
   };
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

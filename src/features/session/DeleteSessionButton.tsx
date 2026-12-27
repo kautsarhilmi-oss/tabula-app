@@ -1,14 +1,16 @@
 import React, { useCallback } from 'react';
+import { useLanguage } from '../LanguageProvider';
 import { useSession } from '../SessionProvider';
 
 export function DeleteSessionButton(): React.ReactElement | null {
-  const { tables, messages, traces, deleteSession } = useSession();
+  const { lang } = useLanguage();
+  const { tables, messages, traces, startNewChat } = useSession();
 
   const hasData = tables.length > 0 || messages.length > 0 || traces.length > 0;
 
-  const handleDelete = useCallback(async (): Promise<void> => {
-    await deleteSession();
-  }, [deleteSession]);
+  const handleNewChat = useCallback(async (): Promise<void> => {
+    await startNewChat();
+  }, [startNewChat]);
 
   if (!hasData) {
     return null;
@@ -18,21 +20,26 @@ export function DeleteSessionButton(): React.ReactElement | null {
     <button
       type="button"
       onClick={() => {
-        void handleDelete();
+        void handleNewChat();
       }}
-      title="Bersihkan lembar kerja dan mulai baru"
+      title={
+        lang === 'en'
+          ? 'Save current analysis to History and start a new chat'
+          : 'Simpan analisis ini ke Riwayat dan mulai chat baru'
+      }
       style={{
-        padding: '5px 10px',
+        height: '28px',
+        padding: '0 10px',
         borderRadius: '6px',
         border: '1px solid var(--border-strong)',
         backgroundColor: 'var(--bg-card)',
-        color: 'var(--text-secondary)',
-        fontSize: '12px',
-        fontWeight: 500,
+        color: 'var(--text-primary)',
+        fontSize: '11.5px',
+        fontWeight: 600,
         cursor: 'pointer',
       }}
     >
-      Reset
+      {lang === 'en' ? '+ New' : '+ Baru'}
     </button>
   );
 }

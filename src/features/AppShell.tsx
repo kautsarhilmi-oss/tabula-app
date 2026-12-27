@@ -14,6 +14,7 @@ import {
 import { ChatPanel } from './chat/ChatPanel';
 import { ErrorBoundary } from './ErrorBoundary';
 import { useLanguage } from './LanguageProvider';
+import { ChatHistoryDrawer } from './session/ChatHistoryDrawer';
 import { DeleteSessionButton } from './session/DeleteSessionButton';
 import { SessionInfo } from './session/SessionInfo';
 import { useSession } from './SessionProvider';
@@ -29,6 +30,7 @@ export function AppShell(): React.ReactElement {
     selectedModel,
     setSelectedModel,
     messages,
+    savedSessions,
   } = useSession();
 
   const [sharedPayload, setSharedPayload] = useState<SharedDashboardPayload | null>(() =>
@@ -39,6 +41,7 @@ export function AppShell(): React.ReactElement {
       ? 'bi'
       : 'chat'
   );
+  const [showHistoryDrawer, setShowHistoryDrawer] = useState<boolean>(false);
   const [showKeyModal, setShowKeyModal] = useState<boolean>(false);
   const [showEvalModal, setShowEvalModal] = useState<boolean>(false);
   const [draftKey, setDraftKey] = useState<string>(apiKeyOverride);
@@ -272,6 +275,48 @@ export function AppShell(): React.ReactElement {
             flexWrap: 'wrap',
           }}
         >
+          <button
+            type="button"
+            onClick={() => setShowHistoryDrawer(true)}
+            aria-label={lang === 'en' ? 'Open Analysis History' : 'Buka Riwayat Analisis'}
+            title={
+              lang === 'en'
+                ? `Analysis History (${savedSessions.length})`
+                : `Riwayat Analisis (${savedSessions.length})`
+            }
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '4px',
+              height: '28px',
+              padding: savedSessions.length > 0 ? '0 7px' : '0 6px',
+              borderRadius: '6px',
+              border: '1px solid var(--border-strong)',
+              backgroundColor: 'var(--bg-card)',
+              color: 'var(--text-secondary)',
+              fontSize: '11px',
+              fontWeight: 600,
+              cursor: 'pointer',
+              flexShrink: 0,
+            }}
+          >
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <rect x="3" y="4" width="18" height="16" rx="2" />
+              <path d="M9 4v16" />
+            </svg>
+            {savedSessions.length > 0 && <span>{savedSessions.length}</span>}
+          </button>
+
           <div style={{ display: 'flex', alignItems: 'center', gap: '7px', flexShrink: 0 }}>
             <svg
               width="18"
@@ -752,7 +797,7 @@ export function AppShell(): React.ReactElement {
             flexShrink: 0,
           }}
         >
-          Mode Lokal (Offline) — Olah data, SQL, pembersihan tabel, dan ekspor tetap berjalan 100% di browser tanpa internet.
+          {t.offlineBanner}
         </div>
       )}
 
@@ -769,7 +814,7 @@ export function AppShell(): React.ReactElement {
             <Suspense
               fallback={
                 <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)', fontSize: '13px' }}>
-                  Memuat Dashboard BI Studio...
+                  {t.loadingBi}
                 </div>
               }
             >
@@ -787,6 +832,11 @@ export function AppShell(): React.ReactElement {
         ) : (
           <ChatPanel />
         )}
+        <ChatHistoryDrawer
+          isOpen={showHistoryDrawer}
+          onClose={() => setShowHistoryDrawer(false)}
+          onSelectSession={() => setActiveView('chat')}
+        />
         <TracePanel
           isOpen={showEvalModal}
           onClose={() => setShowEvalModal(false)}
