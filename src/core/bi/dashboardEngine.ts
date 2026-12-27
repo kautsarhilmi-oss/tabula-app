@@ -17,6 +17,8 @@ export interface DashboardWidgetConfig {
   span?: WidgetSpan;
   accentColor?: string;
   subtitle?: string;
+  targetValue?: number;
+  targetDirection?: 'higher' | 'lower';
 }
 
 export interface WorkspaceBranding {

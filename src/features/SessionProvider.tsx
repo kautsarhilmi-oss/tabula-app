@@ -187,6 +187,7 @@ export interface SessionContextValue {
   syncSessionDashboard: (config: DashboardConfig | null, branding?: WorkspaceBranding | null) => void;
   exportAllHistoryBackup: () => Promise<number>;
   importAllHistoryBackup: (jsonText: string) => Promise<{ importedCount: number; error?: string }>;
+  refreshTablesFromDb: () => Promise<void>;
 }
 
 const SessionContext = createContext<SessionContextValue | null>(null);
@@ -1802,6 +1803,18 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
     [refreshSavedSessions]
   );
 
+  const refreshTablesFromDb = useCallback(async (): Promise<void> => {
+    const session = dbSessionRef.current;
+    if (!session) return;
+    const updatedTables = await listTables(session);
+    const refreshedProfiles: TableSchema[] = [];
+    for (const t of updatedTables) {
+      refreshedProfiles.push(await profileTable(session, t.tableName));
+    }
+    setTables(updatedTables);
+    setTableSchemas(refreshedProfiles);
+  }, []);
+
   const value: SessionContextValue = {
     dbSession,
     isDbReady,
@@ -1869,6 +1882,7 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
     syncSessionDashboard,
     exportAllHistoryBackup,
     importAllHistoryBackup,
+    refreshTablesFromDb,
   };
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

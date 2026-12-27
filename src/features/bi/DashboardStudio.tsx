@@ -35,6 +35,10 @@ import {
   type IndustryPresetSpec,
 } from '../../core/bi/industryPresets';
 import {
+  buildDashboardSmartNarrative,
+  evaluateKpiTarget,
+} from '../../core/bi/smartNarrative';
+import {
   createWorkspaceProfile,
   encodeShareableDashboardHash,
   loadActiveWorkspaceId,
@@ -321,6 +325,9 @@ export function DashboardStudio({
   const [showJoinPanel, setShowJoinPanel] = useState<boolean>(false);
   const [isPresentationMode, setIsPresentationMode] = useState<boolean>(false);
   const [isExportingPng, setIsExportingPng] = useState<boolean>(false);
+  const [showSmartNarrative, setShowSmartNarrative] = useState<boolean>(true);
+  const [editingTargetId, setEditingTargetId] = useState<string | null>(null);
+  const [draftTargetValue, setDraftTargetValue] = useState<string>('');
   const [statusToast, setStatusToast] = useState<string | null>(null);
 
   // Visual Multi-Table Join form state
@@ -930,6 +937,51 @@ export function DashboardStudio({
     () => tableSchemas.find((s) => s.tableName === joinRightTable) ?? null,
     [joinRightTable, tableSchemas]
   );
+
+  const handleSaveKpiTarget = useCallback(
+    (widgetId: string, rawVal: string) => {
+      const trimmed = rawVal.trim();
+      const parsed = trimmed === '' ? undefined : Number(trimmed);
+      if (trimmed !== '' && !Number.isFinite(parsed)) {
+        notify(lang === 'en' ? 'Target must be a valid number.' : 'Target harus berupa angka valid.');
+        return;
+      }
+      updateActiveWorkspace((ws) => {
+        if (!ws.dashboard) return ws;
+        return {
+          ...ws,
+          dashboard: {
+            ...ws.dashboard,
+            widgets: ws.dashboard.widgets.map((w) =>
+              w.id === widgetId ? { ...w, targetValue: parsed } : w
+            ),
+            updatedAt: new Date().toISOString(),
+          },
+        };
+      });
+      setEditingTargetId(null);
+      notify(
+        parsed === undefined
+          ? lang === 'en'
+            ? 'KPI target cleared.'
+            : 'Target KPI dihapus.'
+          : lang === 'en'
+            ? `KPI target set to ${parsed.toLocaleString()}.`
+            : `Target KPI diatur ke ${parsed.toLocaleString()}.`
+      );
+    },
+    [lang, notify, updateActiveWorkspace]
+  );
+
+  const smartNarrative = useMemo(() => {
+    if (!activeDashboard) return null;
+    return buildDashboardSmartNarrative({
+      config: activeDashboard,
+      results: widgetResults,
+      slicers: sharedPayload ? sharedPayload.slicers : slicers,
+      lang,
+    });
+  }, [activeDashboard, lang, sharedPayload, slicers, widgetResults]);
 
   const activeFilterCount = Object.values(slicers).reduce((acc, arr) => acc + arr.length, 0);
   const kpiWidgets = activeDashboard?.widgets.filter((w) => w.type === 'kpi') ?? [];
@@ -2199,6 +2251,74 @@ export function DashboardStudio({
               </div>
             )}
 
+            {/* Smart Narrative & Alert Strip (Looker Studio / Power BI Style) */}
+            {smartNarrative && smartNarrative.bullets.length > 0 && (
+              <div
+                style={{
+                  backgroundColor: 'var(--bg-card)',
+                  border:
+                    smartNarrative.alertCount > 0
+                      ? '1px solid var(--badge-red-border)'
+                      : '1px solid var(--border-light)',
+                  borderLeft: `3px solid ${smartNarrative.alertCount > 0 ? '#dc2626' : accent}`,
+                  borderRadius: '10px',
+                  padding: '10px 14px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '6px',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                  <span
+                    style={{
+                      fontSize: '12px',
+                      fontWeight: 700,
+                      color: smartNarrative.alertCount > 0 ? 'var(--badge-red-text)' : accent,
+                    }}
+                  >
+                    {smartNarrative.headline}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowSmartNarrative((v) => !v)}
+                    style={{
+                      border: 'none',
+                      background: 'transparent',
+                      color: 'var(--text-muted)',
+                      fontSize: '11px',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {showSmartNarrative
+                      ? lang === 'en'
+                        ? 'Hide ▲'
+                        : 'Sembunyikan ▲'
+                      : lang === 'en'
+                        ? 'Show ▼'
+                        : 'Tampilkan ▼'}
+                  </button>
+                </div>
+                {showSmartNarrative && (
+                  <ul
+                    style={{
+                      margin: 0,
+                      paddingLeft: '16px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '3px',
+                      fontSize: '12px',
+                      color: 'var(--text-secondary)',
+                      lineHeight: 1.45,
+                    }}
+                  >
+                    {smartNarrative.bullets.map((line, i) => (
+                      <li key={i}>{line}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+
             {/* KPI Cards Row */}
             {kpiWidgets.length > 0 && (
               <div
@@ -2210,16 +2330,21 @@ export function DashboardStudio({
               >
                 {kpiWidgets.map((w) => {
                   const res = widgetResults[w.id];
+                  const targetEval = evaluateKpiTarget(w, res?.kpiValue, lang);
+                  const isEditingTarget = editingTargetId === w.id;
                   return (
                     <div
                       key={w.id}
                       style={{
                         backgroundColor: 'var(--bg-card)',
                         border: '1px solid var(--border-light)',
-                        borderTop: `3px solid ${w.accentColor || accent}`,
+                        borderTop: `3px solid ${targetEval ? targetEval.color : w.accentColor || accent}`,
                         borderRadius: '10px',
                         padding: '12px 14px',
                         position: 'relative',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '4px',
                       }}
                     >
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '6px' }}>
@@ -2227,21 +2352,114 @@ export function DashboardStudio({
                           {w.title}
                         </span>
                         {!isReadOnly && (
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteWidget(w.id)}
-                            title="Hapus kartu KPI"
-                            style={{ border: 'none', background: 'transparent', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '13px', padding: 0 }}
-                          >
-                            ×
-                          </button>
+                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingTargetId(isEditingTarget ? null : w.id);
+                                setDraftTargetValue(w.targetValue !== undefined ? String(w.targetValue) : '');
+                              }}
+                              title={lang === 'en' ? 'Set KPI Target Alert' : 'Atur Target KPI (Merah/Kuning/Hijau)'}
+                              style={{
+                                border: 'none',
+                                background: 'transparent',
+                                color: w.targetValue !== undefined ? accent : 'var(--text-muted)',
+                                cursor: 'pointer',
+                                fontSize: '10.5px',
+                                fontWeight: 600,
+                                padding: 0,
+                              }}
+                            >
+                              {lang === 'en' ? 'Target' : 'Target'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteWidget(w.id)}
+                              title={lang === 'en' ? 'Remove KPI card' : 'Hapus kartu KPI'}
+                              style={{ border: 'none', background: 'transparent', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '13px', padding: 0 }}
+                            >
+                              ×
+                            </button>
+                          </div>
                         )}
                       </div>
-                      <div style={{ fontSize: '24px', fontWeight: 700, color: 'var(--text-primary)', marginTop: '6px', fontVariantNumeric: 'tabular-nums' }}>
+                      <div style={{ fontSize: '24px', fontWeight: 700, color: 'var(--text-primary)', marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>
                         {res?.kpiFormatted ?? '—'}
                       </div>
+                      {targetEval && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginTop: '2px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', fontSize: '11px' }}>
+                            <span
+                              style={{
+                                padding: '1px 7px',
+                                borderRadius: '999px',
+                                fontWeight: 700,
+                                backgroundColor: targetEval.bg,
+                                color: targetEval.color,
+                              }}
+                            >
+                              {targetEval.label} ({targetEval.achievementPct}%)
+                            </span>
+                            <span style={{ color: 'var(--text-muted)' }}>
+                              Target: {targetEval.targetFormatted}
+                            </span>
+                          </div>
+                          <div style={{ height: '4px', borderRadius: '999px', backgroundColor: 'var(--bg-subtle)', overflow: 'hidden' }}>
+                            <div
+                              style={{
+                                width: `${Math.min(100, targetEval.achievementPct)}%`,
+                                height: '100%',
+                                backgroundColor: targetEval.color,
+                              }}
+                            />
+                          </div>
+                        </div>
+                      )}
+                      {isEditingTarget && !isReadOnly && (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            handleSaveKpiTarget(w.id, draftTargetValue);
+                          }}
+                          style={{ display: 'flex', gap: '4px', marginTop: '6px' }}
+                        >
+                          <input
+                            autoFocus
+                            type="number"
+                            step="any"
+                            value={draftTargetValue}
+                            onChange={(e) => setDraftTargetValue(e.target.value)}
+                            placeholder={lang === 'en' ? 'Target number' : 'Angka target'}
+                            style={{
+                              flex: 1,
+                              minWidth: 0,
+                              padding: '4px 6px',
+                              borderRadius: '5px',
+                              border: '1px solid var(--border-strong)',
+                              backgroundColor: 'var(--bg-muted)',
+                              color: 'var(--text-primary)',
+                              fontSize: '11.5px',
+                            }}
+                          />
+                          <button
+                            type="submit"
+                            style={{
+                              padding: '4px 8px',
+                              borderRadius: '5px',
+                              border: 'none',
+                              backgroundColor: accent,
+                              color: '#ffffff',
+                              fontSize: '11px',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            OK
+                          </button>
+                        </form>
+                      )}
                       {w.subtitle && (
-                        <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '3px' }}>
+                        <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
                           {w.subtitle}
                         </div>
                       )}

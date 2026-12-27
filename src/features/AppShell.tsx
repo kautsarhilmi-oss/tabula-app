@@ -21,6 +21,7 @@ import { useSession } from './SessionProvider';
 import { TracePanel } from './trace/TracePanel';
 
 const DashboardStudio = lazy(() => import('./bi/DashboardStudio'));
+const DataStudio = lazy(() => import('./studio/DataStudio'));
 
 export function AppShell(): React.ReactElement {
   const { lang, toggleLang, t } = useLanguage();
@@ -36,7 +37,7 @@ export function AppShell(): React.ReactElement {
   const [sharedPayload, setSharedPayload] = useState<SharedDashboardPayload | null>(() =>
     typeof window !== 'undefined' ? decodeShareableDashboardHash(window.location.hash) : null
   );
-  const [activeView, setActiveView] = useState<'chat' | 'bi'>(() =>
+  const [activeView, setActiveView] = useState<'chat' | 'bi' | 'studio'>(() =>
     typeof window !== 'undefined' && decodeShareableDashboardHash(window.location.hash)
       ? 'bi'
       : 'chat'
@@ -388,6 +389,27 @@ export function AppShell(): React.ReactElement {
               }}
             >
               {t.navBi}
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveView('studio')}
+              style={{
+                padding: '3px 9px',
+                borderRadius: '4px',
+                border: 'none',
+                backgroundColor: activeView === 'studio' ? 'var(--bg-card)' : 'transparent',
+                color: activeView === 'studio' ? '#0d9488' : 'var(--text-muted)',
+                fontSize: '11.5px',
+                fontWeight: activeView === 'studio' ? 600 : 500,
+                cursor: 'pointer',
+              }}
+              title={
+                lang === 'en'
+                  ? 'Stats Lab (SPSS Alt) & Data Prep (Power Query Alt)'
+                  : 'Lab Statistik (Pengganti SPSS) & Data Prep (Pengganti Power Query)'
+              }
+            >
+              Lab & Prep
             </button>
           </div>
           <SessionInfo />
@@ -832,6 +854,18 @@ export function AppShell(): React.ReactElement {
                   }
                 }}
               />
+            </Suspense>
+          </ErrorBoundary>
+        ) : activeView === 'studio' ? (
+          <ErrorBoundary>
+            <Suspense
+              fallback={
+                <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)', fontSize: '13px' }}>
+                  {lang === 'en' ? 'Loading Stats Lab & Data Prep...' : 'Memuat Lab Statistik & Data Prep...'}
+                </div>
+              }
+            >
+              <DataStudio />
             </Suspense>
           </ErrorBoundary>
         ) : (
