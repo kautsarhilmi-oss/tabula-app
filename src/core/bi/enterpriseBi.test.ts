@@ -22,8 +22,11 @@ import {
   parseDashboardTemplateJson,
 } from './dashboardEngine';
 import {
+  arrayBufferToBase64,
+  base64ToArrayBuffer,
   createNewSessionId,
   deriveSessionTitle,
+  parseHistoryBackupJson,
 } from '../session/historyStore';
 import {
   createWorkspaceProfile,
@@ -308,5 +311,38 @@ describe('Enterprise BI Modules 1-3 (Dashboard Engine, Connectors, Workspaces)',
         fileNames: ['laporan_keuangan_q4.xlsx'],
       })
     ).toBe('laporan_keuangan_q4.xlsx');
+
+    // Portable .tabula.json backup base64 & payload validation
+    const sampleBytes = new TextEncoder().encode('kota,omzet\nJakarta,1200\n').buffer;
+    const b64 = arrayBufferToBase64(sampleBytes);
+    const decodedText = new TextDecoder().decode(base64ToArrayBuffer(b64));
+    expect(decodedText).toBe('kota,omzet\nJakarta,1200\n');
+
+    const backupJson = JSON.stringify({
+      format: 'tabula-history-backup',
+      version: 1,
+      exportedAt: '2026-12-27T00:00:00Z',
+      sessions: [
+        {
+          record: {
+            id: id1,
+            title: 'Demo Sidang',
+            createdAt: '2026-12-27T00:00:00Z',
+            updatedAt: '2026-12-27T00:00:00Z',
+            messages: [],
+            notes: '',
+            uploadMetadata: null,
+            fileNames: ['sales.csv'],
+            messageCount: 0,
+            previewText: '',
+          },
+          files: [{ name: 'sales.csv', type: 'text/csv', lastModified: 1, base64: b64 }],
+        },
+      ],
+    });
+    const parsed = parseHistoryBackupJson(backupJson);
+    expect(parsed?.sessions).toHaveLength(1);
+    expect(parsed?.sessions[0]?.record.title).toBe('Demo Sidang');
+    expect(parseHistoryBackupJson('{"format":"invalid"}')).toBeNull();
   });
 });

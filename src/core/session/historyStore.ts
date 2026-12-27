@@ -1,3 +1,4 @@
+import type { DashboardConfig, WorkspaceBranding } from '../bi/dashboardEngine';
 import type { ChatMessage, UploadMetadata } from '../types';
 
 export interface SavedChatSessionSummary {
@@ -9,12 +10,15 @@ export interface SavedChatSessionSummary {
   fileNames: string[];
   messageCount: number;
   previewText: string;
+  hasCustomDashboard?: boolean;
 }
 
 export interface SavedChatSessionRecord extends SavedChatSessionSummary {
   messages: ChatMessage[];
   notes: string;
   uploadMetadata: UploadMetadata | null;
+  dashboardConfig?: DashboardConfig | null;
+  branding?: WorkspaceBranding | null;
 }
 
 interface StoredFilePayload {
@@ -133,6 +137,7 @@ export async function listSavedChatSessions(): Promise<SavedChatSessionSummary[]
         fileNames: Array.isArray(r.fileNames) ? r.fileNames : [],
         messageCount: typeof r.messageCount === 'number' ? r.messageCount : (r.messages?.length ?? 0),
         previewText: r.previewText || buildPreviewText(r.messages ?? [], r.fileNames ?? []),
+        hasCustomDashboard: Boolean(r.dashboardConfig),
       }));
   } catch {
     return [];
@@ -145,6 +150,8 @@ export async function upsertSavedChatSession(params: {
   notes: string;
   uploadMetadata: UploadMetadata | null;
   files?: File[];
+  dashboardConfig?: DashboardConfig | null;
+  branding?: WorkspaceBranding | null;
   preserveCustomTitle?: boolean;
 }): Promise<SavedChatSessionSummary | null> {
   const completedMessages = params.messages.filter((m) => !m.isStreaming);
@@ -159,7 +166,8 @@ export async function upsertSavedChatSession(params: {
     completedMessages.length > 0 ||
     params.uploadMetadata !== null ||
     params.notes.trim().length > 0 ||
-    filesToPersist.length > 0;
+    filesToPersist.length > 0 ||
+    Boolean(params.dashboardConfig);
   if (!hasContent) return null;
 
   try {
@@ -199,6 +207,11 @@ export async function upsertSavedChatSession(params: {
             fileNames,
           });
 
+    const nextDashboard =
+      params.dashboardConfig !== undefined ? params.dashboardConfig : (existing?.dashboardConfig ?? null);
+    const nextBranding =
+      params.branding !== undefined ? params.branding : (existing?.branding ?? null);
+
     const record: SavedChatSessionRecord = {
       id: params.id,
       title,
@@ -211,6 +224,9 @@ export async function upsertSavedChatSession(params: {
       fileNames: fileNames.length > 0 ? fileNames : existing?.fileNames ?? [],
       messageCount: completedMessages.length,
       previewText: buildPreviewText(completedMessages, fileNames),
+      dashboardConfig: nextDashboard,
+      branding: nextBranding,
+      hasCustomDashboard: Boolean(nextDashboard),
     };
 
     const writeStores = storedFiles.length > 0 ? [SESSIONS_STORE, FILES_STORE] : [SESSIONS_STORE];
@@ -253,6 +269,7 @@ export async function upsertSavedChatSession(params: {
       fileNames: record.fileNames,
       messageCount: record.messageCount,
       previewText: record.previewText,
+      hasCustomDashboard: record.hasCustomDashboard,
     };
   } catch {
     return null;
@@ -331,3 +348,165 @@ export async function deleteSavedChatSession(id: string): Promise<void> {
     // ignore
   }
 }
+
+export interface SerializedBackupFile {
+  name: string;
+  type: string;
+  lastModified: number;
+  base64: string;
+}
+
+export interface TabulaHistoryBackupEntry {
+  record: SavedChatSessionRecord;
+  files: SerializedBackupFile[];
+}
+
+export interface TabulaHistoryBackupPayload {
+  format: 'tabula-history-backup';
+  version: 1;
+  exportedAt: string;
+  sessions: TabulaHistoryBackupEntry[];
+}
+
+const MAX_BACKUP_FILE_BYTES_TOTAL = 15 * 1024 * 1024;
+
+export function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+    binary += String.fromCharCode(...slice);
+  }
+  return btoa(binary);
+}
+
+export function base64ToArrayBuffer(base64: string): ArrayBuffer {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes.buffer;
+}
+
+export function parseHistoryBackupJson(jsonText: string): TabulaHistoryBackupPayload | null {
+  try {
+    const parsed = JSON.parse(jsonText) as Partial<TabulaHistoryBackupPayload> | null;
+    if (
+      !parsed ||
+      parsed.format !== 'tabula-history-backup' ||
+      parsed.version !== 1 ||
+      !Array.isArray(parsed.sessions)
+    ) {
+      return null;
+    }
+    const validSessions = parsed.sessions.filter(
+      (entry): entry is TabulaHistoryBackupEntry =>
+        Boolean(entry && entry.record && typeof entry.record.id === 'string' && typeof entry.record.title === 'string')
+    );
+    return {
+      format: 'tabula-history-backup',
+      version: 1,
+      exportedAt: typeof parsed.exportedAt === 'string' ? parsed.exportedAt : new Date().toISOString(),
+      sessions: validSessions,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function exportHistoryBackupJson(): Promise<{ json: string; sessionCount: number }> {
+  const db = await openHistoryDb();
+  const tx = db.transaction([SESSIONS_STORE, FILES_STORE], 'readonly');
+  const records = (await reqToPromise(tx.objectStore(SESSIONS_STORE).getAll())) as SavedChatSessionRecord[];
+  const fileRecords = (await reqToPromise(tx.objectStore(FILES_STORE).getAll())) as StoredSessionFilesRecord[];
+  await txDone(tx);
+  db.close();
+
+  const fileMap = new Map<string, StoredFilePayload[]>();
+  for (const fr of fileRecords) {
+    if (fr?.sessionId && Array.isArray(fr.files)) {
+      fileMap.set(fr.sessionId, fr.files);
+    }
+  }
+
+  let runningBytes = 0;
+  const sorted = [...records].sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+  const entries: TabulaHistoryBackupEntry[] = sorted.map((record) => {
+    const rawFiles = fileMap.get(record.id) ?? [];
+    const serializedFiles: SerializedBackupFile[] = [];
+    for (const f of rawFiles) {
+      if (!f?.buffer || !f.name) continue;
+      if (runningBytes + f.buffer.byteLength > MAX_BACKUP_FILE_BYTES_TOTAL) continue;
+      serializedFiles.push({
+        name: f.name,
+        type: f.type || 'application/octet-stream',
+        lastModified: f.lastModified || Date.now(),
+        base64: arrayBufferToBase64(f.buffer),
+      });
+      runningBytes += f.buffer.byteLength;
+    }
+    return { record, files: serializedFiles };
+  });
+
+  const payload: TabulaHistoryBackupPayload = {
+    format: 'tabula-history-backup',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    sessions: entries,
+  };
+  return {
+    json: JSON.stringify(payload, null, 2),
+    sessionCount: entries.length,
+  };
+}
+
+export async function importHistoryBackupJson(
+  jsonText: string
+): Promise<{ importedCount: number; error?: string }> {
+  const parsed = parseHistoryBackupJson(jsonText);
+  if (!parsed) {
+    return { importedCount: 0, error: 'Format file cadangan .tabula.json tidak valid.' };
+  }
+  if (parsed.sessions.length === 0) {
+    return { importedCount: 0, error: 'File cadangan tidak berisi sesi analisis.' };
+  }
+
+  const db = await openHistoryDb();
+  const tx = db.transaction([SESSIONS_STORE, FILES_STORE], 'readwrite');
+  const sessionsStore = tx.objectStore(SESSIONS_STORE);
+  const filesStore = tx.objectStore(FILES_STORE);
+
+  let count = 0;
+  for (const entry of parsed.sessions.slice(0, MAX_SAVED_SESSIONS)) {
+    sessionsStore.put(entry.record);
+    if (Array.isArray(entry.files) && entry.files.length > 0) {
+      const restoredPayloads: StoredFilePayload[] = [];
+      for (const f of entry.files) {
+        if (!f?.name || !f?.base64) continue;
+        try {
+          restoredPayloads.push({
+            name: f.name,
+            type: f.type || 'application/octet-stream',
+            lastModified: f.lastModified || Date.now(),
+            buffer: base64ToArrayBuffer(f.base64),
+          });
+        } catch {
+          // skip corrupt file
+        }
+      }
+      if (restoredPayloads.length > 0) {
+        filesStore.put({
+          sessionId: entry.record.id,
+          files: restoredPayloads,
+        } satisfies StoredSessionFilesRecord);
+      }
+    }
+    count += 1;
+  }
+  await txDone(tx);
+  db.close();
+  return { importedCount: count };
+}
+

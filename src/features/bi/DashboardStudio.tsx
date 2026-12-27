@@ -298,6 +298,10 @@ export function DashboardStudio({
     joinTablesInDb,
     isUploading,
     isCleaningTable,
+    activeSessionId,
+    sessionDashboardConfig,
+    sessionBranding,
+    syncSessionDashboard,
   } = useSession();
 
   const [workspaces, setWorkspaces] = useState<WorkspaceProfile[]>(() => loadWorkspaces());
@@ -401,6 +405,26 @@ export function DashboardStudio({
     return buildAutoDashboardConfig(activeSchema);
   }, [activeSchema, activeWorkspace.dashboard, sharedPayload]);
 
+  const lastRestoredSessionRef = useRef<string>('');
+
+  // Restore saved custom BI Dashboard layout & branding when switching to a saved History session
+  useEffect(() => {
+    if (sharedPayload) return;
+    if (lastRestoredSessionRef.current === activeSessionId) return;
+    lastRestoredSessionRef.current = activeSessionId;
+    if (sessionDashboardConfig) {
+      updateActiveWorkspace((ws) => ({
+        ...ws,
+        dashboard: sessionDashboardConfig,
+        branding: sessionBranding ?? ws.branding,
+      }));
+      if (sessionDashboardConfig.tableName) {
+        setSelectedTableName(sessionDashboardConfig.tableName);
+      }
+      setSlicers({});
+    }
+  }, [activeSessionId, sessionBranding, sessionDashboardConfig, sharedPayload, updateActiveWorkspace]);
+
   // Persist auto-generated dashboard into workspace once schema loads
   useEffect(() => {
     if (sharedPayload || !activeSchema) return;
@@ -410,6 +434,12 @@ export function DashboardStudio({
       setSlicers({});
     }
   }, [activeSchema, activeWorkspace.dashboard, sharedPayload, updateActiveWorkspace]);
+
+  // Auto-sync active BI dashboard & branding into the active History session for per-session auto-save
+  useEffect(() => {
+    if (sharedPayload || !activeWorkspace.dashboard) return;
+    syncSessionDashboard(activeWorkspace.dashboard, activeWorkspace.branding);
+  }, [activeWorkspace.branding, activeWorkspace.dashboard, sharedPayload, syncSessionDashboard]);
 
   // Fetch distinct slicer values
   useEffect(() => {
@@ -1369,10 +1399,10 @@ export function DashboardStudio({
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
               <div>
                 <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--text-primary)' }}>
-                  Gabung 2 Tabel Secara Visual (Auto-Join Tanpa SQL)
+                  {t.biJoinTitle}
                 </div>
                 <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
-                  Padukan 2 file (misal Penjualan + Target Cabang) lewat kolom kunci menjadi tabel gabungan baru di DuckDB lokal.
+                  {t.biJoinSubtitle}
                 </div>
               </div>
               <button
@@ -1389,7 +1419,7 @@ export function DashboardStudio({
                   cursor: 'pointer',
                 }}
               >
-                + Unggah Tabel ke-2
+                {t.biJoinUploadSecond}
               </button>
             </div>
 
@@ -1408,7 +1438,7 @@ export function DashboardStudio({
                 }}
               >
                 <span style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
-                  Saat ini baru ada <strong>1 tabel</strong> aktif. Unggah file ke-2 atau buat tabel target pendamping otomatis untuk langsung mencoba fitur Join.
+                  {t.biJoinSingleTableHint}
                 </span>
                 {activeSchema && (
                   <button
@@ -1426,7 +1456,7 @@ export function DashboardStudio({
                       cursor: isUploading ? 'wait' : 'pointer',
                     }}
                   >
-                    Buat Tabel Target Pendamping (1-Klik)
+                    {t.biJoinCreateCompanionBtn}
                   </button>
                 )}
               </div>
@@ -1434,13 +1464,14 @@ export function DashboardStudio({
               <>
                 {joinCandidates.length > 0 && (
                   <div style={{ fontSize: '11.5px', color: 'var(--badge-green-text)', backgroundColor: 'var(--badge-green-bg)', padding: '6px 10px', borderRadius: '6px' }}>
-                    Kolom kunci cocok terdeteksi otomatis: <strong>{joinCandidates[0]!.leftTable}.{joinCandidates[0]!.joinCol}</strong> = <strong>{joinCandidates[0]!.rightTable}.{joinCandidates[0]!.rightJoinCol}</strong>
+                    {lang === 'en' ? 'Auto-detected matching key:' : 'Kolom kunci cocok terdeteksi otomatis:'}{' '}
+                    <strong>{joinCandidates[0]!.leftTable}.{joinCandidates[0]!.joinCol}</strong> = <strong>{joinCandidates[0]!.rightTable}.{joinCandidates[0]!.rightJoinCol}</strong>
                   </div>
                 )}
 
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: '10px' }}>
                   <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11.5px', color: 'var(--text-secondary)' }}>
-                    Tabel Utama (Kiri)
+                    {t.biJoinLeftTable}
                     <select
                       value={joinLeftTable}
                       onChange={(e) => {
@@ -1453,14 +1484,14 @@ export function DashboardStudio({
                     >
                       {tableSchemas.map((s) => (
                         <option key={s.tableName} value={s.tableName}>
-                          {s.tableName} ({s.rowCount} baris)
+                          {s.tableName} ({s.rowCount} {lang === 'en' ? 'rows' : 'baris'})
                         </option>
                       ))}
                     </select>
                   </label>
 
                   <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11.5px', color: 'var(--text-secondary)' }}>
-                    Kolom Kunci Kiri
+                    {t.biJoinLeftKey}
                     <select
                       value={joinLeftCol}
                       onChange={(e) => setJoinLeftCol(e.target.value)}
@@ -1475,20 +1506,26 @@ export function DashboardStudio({
                   </label>
 
                   <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11.5px', color: 'var(--text-secondary)' }}>
-                    Jenis Gabungan
+                    {t.biJoinType}
                     <select
                       value={joinType}
                       onChange={(e) => setJoinType(e.target.value as SqlJoinType)}
                       style={{ padding: '7px 8px', borderRadius: '6px', border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-muted)', color: 'var(--text-primary)', fontSize: '12px' }}
                     >
-                      <option value="LEFT">LEFT JOIN (Pertahankan semua baris kiri)</option>
-                      <option value="INNER">INNER JOIN (Hanya data yang cocok)</option>
-                      <option value="FULL">FULL OUTER JOIN (Semua data keduanya)</option>
+                      <option value="LEFT">
+                        {lang === 'en' ? 'LEFT JOIN (Keep all left rows)' : 'LEFT JOIN (Pertahankan semua baris kiri)'}
+                      </option>
+                      <option value="INNER">
+                        {lang === 'en' ? 'INNER JOIN (Matching rows only)' : 'INNER JOIN (Hanya data yang cocok)'}
+                      </option>
+                      <option value="FULL">
+                        {lang === 'en' ? 'FULL OUTER JOIN (All rows from both)' : 'FULL OUTER JOIN (Semua data keduanya)'}
+                      </option>
                     </select>
                   </label>
 
                   <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11.5px', color: 'var(--text-secondary)' }}>
-                    Tabel Pendamping (Kanan)
+                    {t.biJoinRightTable}
                     <select
                       value={joinRightTable}
                       onChange={(e) => {
@@ -1501,14 +1538,14 @@ export function DashboardStudio({
                     >
                       {tableSchemas.map((s) => (
                         <option key={s.tableName} value={s.tableName}>
-                          {s.tableName} ({s.rowCount} baris)
+                          {s.tableName} ({s.rowCount} {lang === 'en' ? 'rows' : 'baris'})
                         </option>
                       ))}
                     </select>
                   </label>
 
                   <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11.5px', color: 'var(--text-secondary)' }}>
-                    Kolom Kunci Kanan
+                    {t.biJoinRightKey}
                     <select
                       value={joinRightCol}
                       onChange={(e) => setJoinRightCol(e.target.value)}
@@ -1537,7 +1574,7 @@ export function DashboardStudio({
                       cursor: 'pointer',
                     }}
                   >
-                    Tutup
+                    {t.biClose}
                   </button>
                   <button
                     type="button"
@@ -1555,7 +1592,7 @@ export function DashboardStudio({
                       opacity: joinLeftTable === joinRightTable ? 0.5 : 1,
                     }}
                   >
-                    {isCleaningTable ? 'Menggabungkan...' : 'Gabungkan Tabel Sekarang'}
+                    {isCleaningTable ? t.biJoinExecutingBtn : t.biJoinExecuteBtn}
                   </button>
                 </div>
               </>
@@ -1577,7 +1614,7 @@ export function DashboardStudio({
             }}
           >
             <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px', color: 'var(--text-secondary)' }}>
-              Nama Perusahaan (Kop Laporan)
+              {lang === 'en' ? 'Company Name (Report Header)' : 'Nama Perusahaan (Kop Laporan)'}
               <input
                 value={branding.companyName}
                 onChange={(e) =>
@@ -1597,7 +1634,7 @@ export function DashboardStudio({
               />
             </label>
             <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px', color: 'var(--text-secondary)' }}>
-              Subjudul Laporan Eksekutif
+              {lang === 'en' ? 'Executive Report Subtitle' : 'Subjudul Laporan Eksekutif'}
               <input
                 value={branding.reportSubtitle}
                 onChange={(e) =>
@@ -1617,7 +1654,7 @@ export function DashboardStudio({
               />
             </label>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '12px', color: 'var(--text-secondary)' }}>
-              <span>Warna Aksen Perusahaan</span>
+              <span>{lang === 'en' ? 'Brand Accent Color' : 'Warna Aksen Perusahaan'}</span>
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                 {BRAND_SWATCHES.map((swatch) => (
                   <button
@@ -1629,7 +1666,7 @@ export function DashboardStudio({
                         branding: { ...ws.branding, accentColor: swatch },
                       }))
                     }
-                    aria-label={`Warna ${swatch}`}
+                    aria-label={`Color ${swatch}`}
                     style={{
                       width: '24px',
                       height: '24px',
@@ -1661,36 +1698,48 @@ export function DashboardStudio({
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
               <div>
                 <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--text-primary)' }}>
-                  Konektor Sumber Data Langsung & Auto-Refresh
+                  {lang === 'en'
+                    ? 'Live Data Connectors & Auto-Refresh'
+                    : 'Konektor Sumber Data Langsung & Auto-Refresh'}
                 </div>
                 <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
-                  Hubungkan REST JSON API, URL CSV/TSV, atau PostgreSQL Read-Only (Edisi Docker Enterprise).
+                  {lang === 'en'
+                    ? 'Connect public Google Sheets, REST JSON APIs, CSV/TSV URLs, or Read-Only PostgreSQL (Enterprise Docker).'
+                    : 'Hubungkan Google Sheets publik, REST JSON API, URL CSV/TSV, atau PostgreSQL Read-Only (Edisi Docker Enterprise).'}
                 </div>
               </div>
               <span style={{ fontSize: '11px', padding: '3px 8px', borderRadius: '999px', backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}>
                 {connCapabilities?.postgresEnabled
-                  ? 'Mode Self-Hosted Enterprise (PostgreSQL Aktif)'
-                  : 'Mode Cloud Edge (REST JSON & CSV Aktif)'}
+                  ? lang === 'en'
+                    ? 'Self-Hosted Enterprise (PostgreSQL Active)'
+                    : 'Mode Self-Hosted Enterprise (PostgreSQL Aktif)'
+                  : lang === 'en'
+                    ? 'Cloud Edge Mode (Sheets, REST JSON & CSV)'
+                    : 'Mode Cloud Edge (Sheets, REST JSON & CSV Aktif)'}
               </span>
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '10px' }}>
               <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px', color: 'var(--text-secondary)' }}>
-                Jenis Konektor
+                {lang === 'en' ? 'Connector Type' : 'Jenis Konektor'}
                 <select
                   value={connKind}
                   onChange={(e) => setConnKind(e.target.value as ConnectorKind)}
                   style={{ padding: '7px 9px', borderRadius: '6px', border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-muted)', color: 'var(--text-primary)' }}
                 >
-                  <option value="google_sheets">Google Sheets (1-Klik Link Publik)</option>
+                  <option value="google_sheets">
+                    {lang === 'en' ? 'Google Sheets (1-Click Public Link)' : 'Google Sheets (1-Klik Link Publik)'}
+                  </option>
                   <option value="rest_json">REST JSON API (HTTPS)</option>
-                  <option value="csv_url">URL CSV / TSV Langsung</option>
+                  <option value="csv_url">
+                    {lang === 'en' ? 'Direct CSV / TSV URL' : 'URL CSV / TSV Langsung'}
+                  </option>
                   <option value="postgres">PostgreSQL (Read-Only Enterprise)</option>
                 </select>
               </label>
 
               <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px', color: 'var(--text-secondary)' }}>
-                Nama Sumber
+                {lang === 'en' ? 'Source Name' : 'Nama Sumber'}
                 <input
                   value={connName}
                   onChange={(e) => setConnName(e.target.value)}
@@ -1699,24 +1748,26 @@ export function DashboardStudio({
               </label>
 
               <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px', color: 'var(--text-secondary)' }}>
-                Jadwal Auto-Refresh
+                {lang === 'en' ? 'Auto-Refresh Schedule' : 'Jadwal Auto-Refresh'}
                 <select
                   value={connRefresh}
                   onChange={(e) => setConnRefresh(e.target.value as RefreshIntervalOption)}
                   style={{ padding: '7px 9px', borderRadius: '6px', border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-muted)', color: 'var(--text-primary)' }}
                 >
-                  <option value="off">Manual (Mati)</option>
-                  <option value="1m">Setiap 1 menit</option>
-                  <option value="5m">Setiap 5 menit</option>
-                  <option value="15m">Setiap 15 menit</option>
-                  <option value="1h">Setiap 1 jam</option>
+                  <option value="off">{lang === 'en' ? 'Manual (Off)' : 'Manual (Mati)'}</option>
+                  <option value="1m">{lang === 'en' ? 'Every 1 minute' : 'Setiap 1 menit'}</option>
+                  <option value="5m">{lang === 'en' ? 'Every 5 minutes' : 'Setiap 5 menit'}</option>
+                  <option value="15m">{lang === 'en' ? 'Every 15 minutes' : 'Setiap 15 menit'}</option>
+                  <option value="1h">{lang === 'en' ? 'Every 1 hour' : 'Setiap 1 jam'}</option>
                 </select>
               </label>
             </div>
 
             {connKind === 'postgres' ? (
               <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px', color: 'var(--text-secondary)' }}>
-                Kueri SQL Read-Only (SELECT / WITH, maks 5.000 baris)
+                {lang === 'en'
+                  ? 'Read-Only SQL Query (SELECT / WITH, max 5,000 rows)'
+                  : 'Kueri SQL Read-Only (SELECT / WITH, maks 5.000 baris)'}
                 <textarea
                   rows={3}
                   value={connSql}
@@ -1727,7 +1778,11 @@ export function DashboardStudio({
             ) : (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '10px' }}>
                 <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px', color: 'var(--text-secondary)' }}>
-                  {connKind === 'google_sheets' ? 'Tautan Google Sheets (Akses: Siapa Saja Dapat Melihat)' : 'URL Endpoint (HTTPS)'}
+                  {connKind === 'google_sheets'
+                    ? lang === 'en'
+                      ? 'Google Sheets Link (Access: Anyone with the link can view)'
+                      : 'Tautan Google Sheets (Akses: Siapa Saja Dapat Melihat)'
+                    : 'Endpoint URL (HTTPS)'}
                   <input
                     value={connUrl}
                     onChange={(e) => setConnUrl(e.target.value)}
@@ -1792,7 +1847,13 @@ export function DashboardStudio({
                   cursor: isSyncingConn ? 'not-allowed' : 'pointer',
                 }}
               >
-                {isSyncingConn ? 'Menyinkronkan...' : 'Tarik Data & Aktifkan'}
+                {isSyncingConn
+                  ? lang === 'en'
+                    ? 'Syncing...'
+                    : 'Menyinkronkan...'
+                  : lang === 'en'
+                    ? 'Fetch Data & Activate'
+                    : 'Tarik Data & Aktifkan'}
               </button>
               <button
                 type="button"
@@ -1807,14 +1868,14 @@ export function DashboardStudio({
                   cursor: 'pointer',
                 }}
               >
-                Tutup
+                {t.biClose}
               </button>
             </div>
 
             {activeWorkspace.connectors.length > 0 && (
               <div style={{ borderTop: '1px solid var(--border-light)', paddingTop: '10px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
                 <div style={{ fontSize: '11.5px', fontWeight: 600, color: 'var(--text-secondary)' }}>
-                  Koneksi Tersimpan ({activeWorkspace.connectors.length})
+                  {lang === 'en' ? 'Saved Connections' : 'Koneksi Tersimpan'} ({activeWorkspace.connectors.length})
                 </div>
                 {activeWorkspace.connectors.map((c) => (
                   <div
@@ -1833,7 +1894,9 @@ export function DashboardStudio({
                   >
                     <span>
                       <strong>{c.name}</strong> ({c.kind}) · Auto-refresh: <strong>{c.refreshInterval}</strong>
-                      {c.lastRowCount !== undefined ? ` · ${c.lastRowCount.toLocaleString('id-ID')} baris` : ''}
+                      {c.lastRowCount !== undefined
+                        ? ` · ${c.lastRowCount.toLocaleString(lang === 'en' ? 'en-US' : 'id-ID')} ${lang === 'en' ? 'rows' : 'baris'}`
+                        : ''}
                     </span>
                     <button
                       type="button"
@@ -1845,7 +1908,7 @@ export function DashboardStudio({
                       }
                       style={{ border: 'none', background: 'transparent', color: 'var(--badge-red-text)', fontSize: '11.5px', cursor: 'pointer' }}
                     >
-                      Hapus
+                      {lang === 'en' ? 'Remove' : 'Hapus'}
                     </button>
                   </div>
                 ))}
@@ -1869,37 +1932,37 @@ export function DashboardStudio({
             }}
           >
             <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px', color: 'var(--text-secondary)' }}>
-              Judul Widget
+              {lang === 'en' ? 'Widget Title' : 'Judul Widget'}
               <input
                 value={newWidgetTitle}
                 onChange={(e) => setNewWidgetTitle(e.target.value)}
-                placeholder="Mis. Penjualan per Cabang"
+                placeholder={lang === 'en' ? 'e.g. Revenue by Branch' : 'Mis. Penjualan per Cabang'}
                 style={{ padding: '7px 9px', borderRadius: '6px', border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-muted)', color: 'var(--text-primary)' }}
               />
             </label>
             <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px', color: 'var(--text-secondary)' }}>
-              Jenis Visual
+              {lang === 'en' ? 'Chart Type' : 'Jenis Visual'}
               <select
                 value={newWidgetType}
                 onChange={(e) => setNewWidgetType(e.target.value as WidgetType)}
                 style={{ padding: '7px 9px', borderRadius: '6px', border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-muted)', color: 'var(--text-primary)' }}
               >
                 <option value="kpi">KPI Card</option>
-                <option value="bar">Grafik Batang (Bar)</option>
-                <option value="pie">Grafik Proporsi (Pie)</option>
-                <option value="line">Grafik Tren (Line)</option>
-                <option value="table">Tabel Ringkasan</option>
+                <option value="bar">{lang === 'en' ? 'Bar Chart' : 'Grafik Batang (Bar)'}</option>
+                <option value="pie">{lang === 'en' ? 'Pie / Share Chart' : 'Grafik Proporsi (Pie)'}</option>
+                <option value="line">{lang === 'en' ? 'Line / Trend Chart' : 'Grafik Tren (Line)'}</option>
+                <option value="table">{lang === 'en' ? 'Summary Table' : 'Tabel Ringkasan'}</option>
               </select>
             </label>
             {newWidgetType !== 'kpi' && (
               <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px', color: 'var(--text-secondary)' }}>
-                Dimensi (Sumbu X / Grup)
+                {lang === 'en' ? 'Dimension (X-Axis / Group)' : 'Dimensi (Sumbu X / Grup)'}
                 <select
                   value={newWidgetDim}
                   onChange={(e) => setNewWidgetDim(e.target.value)}
                   style={{ padding: '7px 9px', borderRadius: '6px', border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-muted)', color: 'var(--text-primary)' }}
                 >
-                  <option value="">Otomatis</option>
+                  <option value="">{lang === 'en' ? 'Auto' : 'Otomatis'}</option>
                   {activeSchema.columns.map((c) => (
                     <option key={c.name} value={c.name}>
                       {c.name}
@@ -1909,29 +1972,29 @@ export function DashboardStudio({
               </label>
             )}
             <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px', color: 'var(--text-secondary)' }}>
-              Agregasi
+              {lang === 'en' ? 'Aggregation' : 'Agregasi'}
               <select
                 value={newWidgetAgg}
                 onChange={(e) => setNewWidgetAgg(e.target.value as AggregationOp)}
                 style={{ padding: '7px 9px', borderRadius: '6px', border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-muted)', color: 'var(--text-primary)' }}
               >
-                <option value="COUNT">COUNT (Jumlah Baris)</option>
-                <option value="SUM">SUM (Total)</option>
-                <option value="AVG">AVG (Rata-rata)</option>
-                <option value="MEDIAN">MEDIAN (Nilai Tengah)</option>
+                <option value="COUNT">{lang === 'en' ? 'COUNT (Row Count)' : 'COUNT (Jumlah Baris)'}</option>
+                <option value="SUM">{lang === 'en' ? 'SUM (Total)' : 'SUM (Total)'}</option>
+                <option value="AVG">{lang === 'en' ? 'AVG (Average)' : 'AVG (Rata-rata)'}</option>
+                <option value="MEDIAN">{lang === 'en' ? 'MEDIAN' : 'MEDIAN (Nilai Tengah)'}</option>
                 <option value="MAX">MAX</option>
                 <option value="MIN">MIN</option>
               </select>
             </label>
             {newWidgetAgg !== 'COUNT' && (
               <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px', color: 'var(--text-secondary)' }}>
-                Kolom Metrik
+                {lang === 'en' ? 'Metric Column' : 'Kolom Metrik'}
                 <select
                   value={newWidgetMetric}
                   onChange={(e) => setNewWidgetMetric(e.target.value)}
                   style={{ padding: '7px 9px', borderRadius: '6px', border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-muted)', color: 'var(--text-primary)' }}
                 >
-                  <option value="">Otomatis</option>
+                  <option value="">{lang === 'en' ? 'Auto' : 'Otomatis'}</option>
                   {activeSchema.columns
                     .filter((c) => c.mean !== null)
                     .map((c) => (
@@ -1957,7 +2020,7 @@ export function DashboardStudio({
                 cursor: 'pointer',
               }}
             >
-              Simpan Widget
+              {lang === 'en' ? 'Save Widget' : 'Simpan Widget'}
             </button>
           </div>
         )}
@@ -2075,7 +2138,7 @@ export function DashboardStudio({
                 }}
               >
                 <span style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--text-secondary)' }}>
-                  Filter Slicer:
+                  {lang === 'en' ? 'Slicer Filters:' : 'Filter Slicer:'}
                 </span>
                 {activeDashboard.slicerColumns.map((col) => {
                   const selected = slicers[col]?.[0] ?? '';
@@ -2102,7 +2165,7 @@ export function DashboardStudio({
                         fontSize: '11.5px',
                       }}
                     >
-                      <option value="">Semua {col}</option>
+                      <option value="">{lang === 'en' ? `All ${col}` : `Semua ${col}`}</option>
                       {opts.map((opt) => (
                         <option key={opt} value={opt}>
                           {opt}

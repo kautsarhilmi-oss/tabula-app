@@ -49,9 +49,12 @@ import {
   rememberUploadedFileInMemory,
   restoreRememberedFiles,
 } from '../core/duckdb/initDuckDB';
+import type { DashboardConfig, WorkspaceBranding } from '../core/bi/dashboardEngine';
 import {
   createNewSessionId,
   deleteSavedChatSession,
+  exportHistoryBackupJson,
+  importHistoryBackupJson,
   listSavedChatSessions,
   loadSavedChatSession,
   renameSavedChatSession,
@@ -179,6 +182,11 @@ export interface SessionContextValue {
   openSavedSession: (sessionId: string) => Promise<boolean>;
   renameHistorySession: (sessionId: string, newTitle: string) => Promise<void>;
   deleteHistorySession: (sessionId: string) => Promise<void>;
+  sessionDashboardConfig: DashboardConfig | null;
+  sessionBranding: WorkspaceBranding | null;
+  syncSessionDashboard: (config: DashboardConfig | null, branding?: WorkspaceBranding | null) => void;
+  exportAllHistoryBackup: () => Promise<number>;
+  importAllHistoryBackup: (jsonText: string) => Promise<{ importedCount: number; error?: string }>;
 }
 
 const SessionContext = createContext<SessionContextValue | null>(null);
@@ -238,6 +246,22 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
   activeSessionIdRef.current = activeSessionId;
   const [savedSessions, setSavedSessions] = useState<SavedChatSessionSummary[]>([]);
   const [isLoadingHistorySession, setIsLoadingHistorySession] = useState<boolean>(false);
+  const [sessionDashboardConfig, setSessionDashboardConfig] = useState<DashboardConfig | null>(null);
+  const [sessionBranding, setSessionBranding] = useState<WorkspaceBranding | null>(null);
+  const sessionDashboardRef = useRef<DashboardConfig | null>(null);
+  sessionDashboardRef.current = sessionDashboardConfig;
+  const sessionBrandingRef = useRef<WorkspaceBranding | null>(null);
+  sessionBrandingRef.current = sessionBranding;
+
+  const syncSessionDashboard = useCallback(
+    (config: DashboardConfig | null, branding?: WorkspaceBranding | null): void => {
+      setSessionDashboardConfig(config);
+      if (branding !== undefined) {
+        setSessionBranding(branding);
+      }
+    },
+    []
+  );
 
   const [savedSessionLabel, setSavedSessionLabel] = useState<string | null>(() =>
     readStoredSnapshotLabel()
@@ -272,7 +296,8 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
     const hasMeaningfulData =
       completedMessages.length > 0 ||
       uploadMetadata !== null ||
-      sessionNotes.trim().length > 0;
+      sessionNotes.trim().length > 0 ||
+      sessionDashboardConfig !== null;
     if (!hasMeaningfulData) {
       // Never overwrite a previously saved session with an empty mount/reset state!
       return;
@@ -305,11 +330,21 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
         notes: sessionNotes,
         uploadMetadata,
         files: filesInRam,
+        dashboardConfig: sessionDashboardRef.current,
+        branding: sessionBrandingRef.current,
       }).then(() => refreshSavedSessions());
     }, 180);
 
     return () => window.clearTimeout(timer);
-  }, [messages, refreshSavedSessions, sessionNotes, tables.length, uploadMetadata]);
+  }, [
+    messages,
+    refreshSavedSessions,
+    sessionBranding,
+    sessionDashboardConfig,
+    sessionNotes,
+    tables.length,
+    uploadMetadata,
+  ]);
 
   const purgeSavedSession = useCallback((): void => {
     try {
@@ -1520,7 +1555,8 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
       completedMessages.length === 0 &&
       uploadMetadata === null &&
       sessionNotes.trim().length === 0 &&
-      filesInRam.length === 0
+      filesInRam.length === 0 &&
+      sessionDashboardRef.current === null
     ) {
       return;
     }
@@ -1530,6 +1566,8 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
       notes: sessionNotes,
       uploadMetadata,
       files: filesInRam,
+      dashboardConfig: sessionDashboardRef.current,
+      branding: sessionBrandingRef.current,
     });
     await refreshSavedSessions();
   }, [refreshSavedSessions, sessionNotes, uploadMetadata]);
@@ -1557,6 +1595,10 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
     const nextId = createNewSessionId();
     activeSessionIdRef.current = nextId;
     setActiveSessionId(nextId);
+    setSessionDashboardConfig(null);
+    sessionDashboardRef.current = null;
+    setSessionBranding(null);
+    sessionBrandingRef.current = null;
 
     traceBufferRef.current.clear();
     promptQueueRef.current = [];
@@ -1611,6 +1653,10 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
         const { record, files } = loaded;
         activeSessionIdRef.current = record.id;
         setActiveSessionId(record.id);
+        setSessionDashboardConfig(record.dashboardConfig ?? null);
+        sessionDashboardRef.current = record.dashboardConfig ?? null;
+        setSessionBranding(record.branding ?? null);
+        sessionBrandingRef.current = record.branding ?? null;
 
         const restoredMessages = (record.messages ?? []).filter(
           (m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && !m.isStreaming
@@ -1730,6 +1776,32 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
     [refreshSavedSessions]
   );
 
+  const exportAllHistoryBackup = useCallback(async (): Promise<number> => {
+    await flushCurrentSessionToHistory();
+    const { json, sessionCount } = await exportHistoryBackupJson();
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `tabula-riwayat-${new Date().toISOString().slice(0, 10)}.tabula.json`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+    return sessionCount;
+  }, [flushCurrentSessionToHistory]);
+
+  const importAllHistoryBackup = useCallback(
+    async (jsonText: string): Promise<{ importedCount: number; error?: string }> => {
+      const result = await importHistoryBackupJson(jsonText);
+      if (result.importedCount > 0) {
+        await refreshSavedSessions();
+      }
+      return result;
+    },
+    [refreshSavedSessions]
+  );
+
   const value: SessionContextValue = {
     dbSession,
     isDbReady,
@@ -1792,6 +1864,11 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
     openSavedSession,
     renameHistorySession,
     deleteHistorySession,
+    sessionDashboardConfig,
+    sessionBranding,
+    syncSessionDashboard,
+    exportAllHistoryBackup,
+    importAllHistoryBackup,
   };
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

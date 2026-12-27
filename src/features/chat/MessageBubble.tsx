@@ -9,6 +9,7 @@ import {
 import { formatCleanPlainTextSummary } from '../../core/parsing/formatCleanReportHtml';
 import { verifyFaithfulness } from '../../core/parsing/verifyFaithfulness';
 import type { ChatMessage } from '../../core/types';
+import { useLanguage } from '../LanguageProvider';
 import { TraceEntry } from '../trace/TraceEntry';
 import { useSession } from '../SessionProvider';
 import {
@@ -37,6 +38,7 @@ export function MessageBubble({
   onSelectSuggestion,
   canInteract = true,
 }: MessageBubbleProps): React.ReactElement {
+  const { lang } = useLanguage();
   const isUser = message.role === 'user';
   const { messages, tables, tableSchemas, downloadTableCsv, downloadTableWithChartsExcel } =
     useSession();
@@ -1115,15 +1117,67 @@ export function MessageBubble({
           <div
             style={{
               marginTop: '10px',
-              padding: '10px 14px',
-              borderRadius: '6px',
-              backgroundColor: 'var(--badge-red-bg)',
-              border: '1px solid var(--badge-red-border)',
-              color: 'var(--badge-red-text)',
+              padding: '12px 14px',
+              borderRadius: '8px',
+              backgroundColor: 'var(--badge-amber-bg)',
+              border: '1px solid var(--badge-amber-border)',
+              color: 'var(--text-primary)',
               fontSize: '12.5px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '8px',
             }}
           >
-            {message.error}
+            <div style={{ fontWeight: 600, color: 'var(--badge-amber-text)' }}>
+              {lang === 'en'
+                ? 'AI Assistant is temporarily unavailable — your local analytics still work 100%.'
+                : 'Asisten AI sedang tidak tersedia / mencapai batas — analisis lokal Anda tetap aktif 100%.'}
+            </div>
+            <div style={{ fontSize: '11.5px', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+              {lang === 'en'
+                ? 'You can continue exploring KPIs, interactive charts, and SQL queries locally in your browser without waiting for the AI API:'
+                : 'Anda tetap bisa membuat grafik interaktif, filter KPI, dan menjalankan kueri SQL secara lokal di browser tanpa menunggu API AI:'}
+            </div>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new CustomEvent('tabula-open-bi'))}
+                style={{
+                  padding: '6px 11px',
+                  borderRadius: '6px',
+                  border: 'none',
+                  backgroundColor: '#2563eb',
+                  color: '#ffffff',
+                  fontSize: '11.5px',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                {lang === 'en' ? 'Open BI Dashboard (No AI)' : 'Buka Dashboard BI (Tanpa AI)'}
+              </button>
+              {tables.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => window.dispatchEvent(new CustomEvent('tabula-open-sql'))}
+                  style={{
+                    padding: '6px 11px',
+                    borderRadius: '6px',
+                    border: '1px solid var(--border-strong)',
+                    backgroundColor: 'var(--bg-card)',
+                    color: 'var(--text-primary)',
+                    fontSize: '11.5px',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {lang === 'en' ? 'Open Local SQL Console' : 'Buka Konsol SQL Lokal'}
+                </button>
+              )}
+            </div>
+            <div style={{ fontSize: '11px', color: 'var(--text-muted)', wordBreak: 'break-word' }}>
+              {lang === 'en' ? 'Technical detail: ' : 'Detail teknis: '}
+              {message.error}
+            </div>
           </div>
         )}
 

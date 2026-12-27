@@ -62,8 +62,13 @@ export function AppShell(): React.ReactElement {
         setActiveView('bi');
       }
     };
+    const onOpenBi = (): void => setActiveView('bi');
     window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
+    window.addEventListener('tabula-open-bi', onOpenBi);
+    return () => {
+      window.removeEventListener('hashchange', onHashChange);
+      window.removeEventListener('tabula-open-bi', onOpenBi);
+    };
   }, []);
 
   useEffect(() => {

@@ -120,6 +120,15 @@ export function ChatPanel(): React.ReactElement {
   const [catalogRows, setCatalogRows] = useState<Array<{ name: string; category: string; url: string; description: string }>>([]);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [showWorkspaceTools, setShowWorkspaceTools] = useState(false);
+
+  useEffect(() => {
+    const onOpenSql = (): void => {
+      setShowSqlConsole(true);
+      scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+    window.addEventListener('tabula-open-sql', onOpenSql);
+    return () => window.removeEventListener('tabula-open-sql', onOpenSql);
+  }, []);
   const [restoreNotice, setRestoreNotice] = useState('');
 
   const schemaSuggestions = useMemo<string[]>(
@@ -1146,14 +1155,14 @@ export function ChatPanel(): React.ReactElement {
                       fontWeight: 600,
                     }}
                   >
-                    Ringkasan Tabel
+                    {lang === 'en' ? 'Table Summary' : 'Ringkasan Tabel'}
                   </span>
                   <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text-primary)' }}>
                     {intelligenceBrief.tableName}
                   </span>
                   <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                    {intelligenceBrief.totalRows.toLocaleString()} baris ·{' '}
-                    {intelligenceBrief.totalCols} kolom
+                    {intelligenceBrief.totalRows.toLocaleString()} {lang === 'en' ? 'rows' : 'baris'} ·{' '}
+                    {intelligenceBrief.totalCols} {lang === 'en' ? 'cols' : 'kolom'}
                   </span>
                 </div>
 
@@ -1172,7 +1181,13 @@ export function ChatPanel(): React.ReactElement {
                       cursor: 'pointer',
                     }}
                   >
-                    {showAutoCharts ? 'Sembunyikan Grafik ▲' : 'Grafik Otomatis ▼'}
+                    {lang === 'en'
+                      ? showAutoCharts
+                        ? 'Hide Charts ▲'
+                        : 'Auto Charts ▼'
+                      : showAutoCharts
+                        ? 'Sembunyikan Grafik ▲'
+                        : 'Grafik Otomatis ▼'}
                   </button>
 
                   <button
@@ -1197,7 +1212,13 @@ export function ChatPanel(): React.ReactElement {
                       cursor: 'pointer',
                     }}
                   >
-                    {showDataPreview ? 'Tutup Isi Tabel ▲' : 'Lihat Isi Tabel ▼'}
+                    {lang === 'en'
+                      ? showDataPreview
+                        ? 'Close Data ▲'
+                        : 'Data Preview ▼'
+                      : showDataPreview
+                        ? 'Tutup Isi Tabel ▲'
+                        : 'Lihat Isi Tabel ▼'}
                   </button>
 
                   <button
@@ -1220,9 +1241,13 @@ export function ChatPanel(): React.ReactElement {
                       cursor: 'pointer',
                     }}
                   >
-                    {showSchemaExplorer
-                      ? 'Sembunyikan Kolom ▲'
-                      : `Struktur ${intelligenceBrief.totalCols} Kolom ▼`}
+                    {lang === 'en'
+                      ? showSchemaExplorer
+                        ? 'Hide Columns ▲'
+                        : `${intelligenceBrief.totalCols} Columns ▼`
+                      : showSchemaExplorer
+                        ? 'Sembunyikan Kolom ▲'
+                        : `Struktur ${intelligenceBrief.totalCols} Kolom ▼`}
                   </button>
 
                   <button
@@ -1249,7 +1274,13 @@ export function ChatPanel(): React.ReactElement {
                       cursor: 'pointer',
                     }}
                   >
-                    {showSqlConsole ? 'Tutup SQL ▲' : 'Konsol SQL ▼'}
+                    {lang === 'en'
+                      ? showSqlConsole
+                        ? 'Close SQL ▲'
+                        : 'SQL Console ▼'
+                      : showSqlConsole
+                        ? 'Tutup SQL ▲'
+                        : 'Konsol SQL ▼'}
                   </button>
 
                   <button
@@ -1268,7 +1299,13 @@ export function ChatPanel(): React.ReactElement {
                       cursor: 'pointer',
                     }}
                   >
-                    {showAdvancedAnalytics ? 'Tutup Lanjut ▲' : 'Analisis Lanjut ▼'}
+                    {lang === 'en'
+                      ? showAdvancedAnalytics
+                        ? 'Hide Advanced ▲'
+                        : 'Advanced ▼'
+                      : showAdvancedAnalytics
+                        ? 'Tutup Lanjut ▲'
+                        : 'Analisis Lanjut ▼'}
                   </button>
                 </div>
               </div>

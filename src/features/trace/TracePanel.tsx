@@ -4,6 +4,7 @@ import {
   formatAblationConfigLabel,
   type BenchmarkTurnRow,
 } from '../../core/agent/trace';
+import { useLanguage } from '../LanguageProvider';
 import { useSession } from '../SessionProvider';
 
 export interface TracePanelProps {
@@ -77,6 +78,7 @@ export function TracePanel({
   isOpen = false,
   onClose,
 }: TracePanelProps): React.ReactElement | null {
+  const { lang } = useLanguage();
   const {
     messages,
     tables,
@@ -101,10 +103,10 @@ export function TracePanel({
 
   const modelStats = useMemo(() => {
     return [
-      computeModelAggregate('deepseek-v4-flash', 'Mode Cepat', benchmarkRows),
-      computeModelAggregate('deepseek-v4-pro', 'Mode Lengkap', benchmarkRows),
+      computeModelAggregate('deepseek-v4-flash', lang === 'en' ? 'Fast Mode' : 'Mode Cepat', benchmarkRows),
+      computeModelAggregate('deepseek-v4-pro', lang === 'en' ? 'Deep Mode' : 'Mode Lengkap', benchmarkRows),
     ];
-  }, [benchmarkRows]);
+  }, [benchmarkRows, lang]);
 
   if (!isOpen) {
     return null;
@@ -161,10 +163,14 @@ export function TracePanel({
         >
           <div>
             <div style={{ fontSize: '15px', fontWeight: 600, color: 'var(--text-primary)' }}>
-              Audit Performa, Keamanan Privasi & Akurasi Sistem
+              {lang === 'en'
+                ? 'System Performance, Privacy & Accuracy Audit'
+                : 'Audit Performa, Keamanan Privasi & Akurasi Sistem'}
             </div>
             <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>
-              Pemantauan kecepatan database lokal (DuckDB-WASM), tingkat kecocokan angka, dan rasio perlindungan privasi data
+              {lang === 'en'
+                ? 'Real-time local DuckDB-WASM latency, numeric faithfulness verification, and Zero Raw-Row privacy telemetry'
+                : 'Pemantauan kecepatan database lokal (DuckDB-WASM), tingkat kecocokan angka, dan rasio perlindungan privasi data'}
             </div>
           </div>
 
@@ -184,7 +190,9 @@ export function TracePanel({
                   cursor: 'pointer',
                 }}
               >
-                Hentikan Uji ({benchmarkProgressLabel ?? 'Berjalan...'})
+                {lang === 'en'
+                  ? `Stop Benchmark (${benchmarkProgressLabel ?? 'Running...'})`
+                  : `Hentikan Uji (${benchmarkProgressLabel ?? 'Berjalan...'})`}
               </button>
             ) : (
               <button
@@ -205,11 +213,15 @@ export function TracePanel({
                 }}
                 title={
                   tables.length === 0
-                    ? 'Unggah berkas CSV/Excel terlebih dahulu'
-                    : 'Jalankan 5 pengujian analisis standar secara otomatis'
+                    ? lang === 'en'
+                      ? 'Upload a CSV/Excel file first'
+                      : 'Unggah berkas CSV/Excel terlebih dahulu'
+                    : lang === 'en'
+                      ? 'Run 5 standardized analytics tests automatically'
+                      : 'Jalankan 5 pengujian analisis standar secara otomatis'
                 }
               >
-                Jalankan Uji 5 Analisis Standar
+                {lang === 'en' ? 'Run 5-Scenario Benchmark' : 'Jalankan Uji 5 Analisis Standar'}
               </button>
             )}
 
@@ -227,9 +239,13 @@ export function TracePanel({
                 fontWeight: 600,
                 cursor: benchmarkRows.length === 0 ? 'not-allowed' : 'pointer',
               }}
-              title="Cetak / simpan PDF lengkap beserta grafik SVG yang terverifikasi"
+              title={
+                lang === 'en'
+                  ? 'Print or save verified PDF report with SVG charts'
+                  : 'Cetak / simpan PDF lengkap beserta grafik SVG yang terverifikasi'
+              }
             >
-              Cetak PDF + Grafik
+              {lang === 'en' ? 'Export PDF + Charts' : 'Cetak PDF + Grafik'}
             </button>
 
             <button
@@ -247,7 +263,7 @@ export function TracePanel({
                 cursor: benchmarkRows.length === 0 ? 'not-allowed' : 'pointer',
               }}
             >
-              Unduh Metrik (.csv)
+              {lang === 'en' ? 'Metrics (.csv)' : 'Unduh Metrik (.csv)'}
             </button>
 
             <button
@@ -265,7 +281,7 @@ export function TracePanel({
                 cursor: benchmarkRows.length === 0 ? 'not-allowed' : 'pointer',
               }}
             >
-              Unduh Riwayat (.md)
+              {lang === 'en' ? 'Transcript (.md)' : 'Unduh Riwayat (.md)'}
             </button>
 
             <button
@@ -280,7 +296,7 @@ export function TracePanel({
                 cursor: benchmarkRows.length === 0 ? 'not-allowed' : 'pointer',
               }}
             >
-              Unduh Laporan (.doc)
+              {lang === 'en' ? 'Report (.doc)' : 'Unduh Laporan (.doc)'}
             </button>
 
             <button

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useLanguage } from '../LanguageProvider';
 import { useSession } from '../SessionProvider';
 
@@ -38,10 +38,15 @@ export function ChatHistoryDrawer({
     openSavedSession,
     renameHistorySession,
     deleteHistorySession,
+    exportAllHistoryBackup,
+    importAllHistoryBackup,
   } = useSession();
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState<string>('');
+  const [backupNotice, setBackupNotice] = useState<string | null>(null);
+  const [isBusyBackup, setIsBusyBackup] = useState<boolean>(false);
+  const importInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -60,11 +65,65 @@ export function ChatHistoryDrawer({
 
   if (!isOpen) return null;
 
+  const showNotice = (msg: string) => {
+    setBackupNotice(msg);
+    window.setTimeout(() => setBackupNotice((prev) => (prev === msg ? null : prev)), 4000);
+  };
+
   const handleSaveRename = async (id: string) => {
     if (editingTitle.trim()) {
       await renameHistorySession(id, editingTitle.trim());
     }
     setEditingId(null);
+  };
+
+  const handleExportBackup = async () => {
+    if (isBusyBackup) return;
+    setIsBusyBackup(true);
+    try {
+      const count = await exportAllHistoryBackup();
+      showNotice(
+        lang === 'en'
+          ? `Exported ${count} session(s) to .tabula.json backup.`
+          : `Berhasil mengekspor ${count} sesi ke file cadangan .tabula.json.`
+      );
+    } catch {
+      showNotice(
+        lang === 'en'
+          ? 'Failed to export backup file.'
+          : 'Gagal mengekspor file cadangan.'
+      );
+    } finally {
+      setIsBusyBackup(false);
+    }
+  };
+
+  const handleImportBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setIsBusyBackup(true);
+    try {
+      const text = await file.text();
+      const res = await importAllHistoryBackup(text);
+      if (res.error) {
+        showNotice(res.error);
+      } else {
+        showNotice(
+          lang === 'en'
+            ? `Imported ${res.importedCount} session(s) into History.`
+            : `Berhasil mengimpor ${res.importedCount} sesi ke Riwayat.`
+        );
+      }
+    } catch {
+      showNotice(
+        lang === 'en'
+          ? 'Could not read backup file.'
+          : 'Gagal membaca file cadangan.'
+      );
+    } finally {
+      setIsBusyBackup(false);
+    }
   };
 
   return (
@@ -95,6 +154,14 @@ export function ChatHistoryDrawer({
           overflow: 'hidden',
         }}
       >
+        <input
+          ref={importInputRef}
+          type="file"
+          accept=".json,.tabula.json"
+          style={{ display: 'none' }}
+          onChange={(e) => void handleImportBackup(e)}
+        />
+
         {/* Drawer Header */}
         <div
           style={{
@@ -186,7 +253,7 @@ export function ChatHistoryDrawer({
           style={{
             flex: 1,
             overflowY: 'auto',
-            padding: '4px 12px 16px',
+            padding: '4px 12px 12px',
             display: 'flex',
             flexDirection: 'column',
             gap: '8px',
@@ -292,14 +359,43 @@ export function ChatHistoryDrawer({
                     >
                       <div
                         style={{
-                          fontSize: '12.5px',
-                          fontWeight: 600,
-                          color: 'var(--text-primary)',
-                          lineHeight: 1.35,
-                          wordBreak: 'break-word',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '6px',
                         }}
                       >
-                        {sess.title}
+                        <span
+                          style={{
+                            fontSize: '12.5px',
+                            fontWeight: 600,
+                            color: 'var(--text-primary)',
+                            lineHeight: 1.35,
+                            wordBreak: 'break-word',
+                          }}
+                        >
+                          {sess.title}
+                        </span>
+                        {sess.hasCustomDashboard && (
+                          <span
+                            style={{
+                              fontSize: '9.5px',
+                              fontWeight: 700,
+                              padding: '1px 5px',
+                              borderRadius: '4px',
+                              backgroundColor: 'var(--badge-green-bg)',
+                              color: 'var(--badge-green-text)',
+                              flexShrink: 0,
+                            }}
+                            title={
+                              lang === 'en'
+                                ? 'Includes saved BI Dashboard layout'
+                                : 'Menyimpan tata letak Dashboard BI'
+                            }
+                          >
+                            BI
+                          </span>
+                        )}
                       </div>
 
                       {sess.fileNames.length > 0 && (
@@ -387,6 +483,78 @@ export function ChatHistoryDrawer({
               );
             })
           )}
+        </div>
+
+        {/* Backup & Transfer Footer (.tabula.json) */}
+        <div
+          style={{
+            padding: '10px 14px 12px',
+            borderTop: '1px solid var(--border-light)',
+            backgroundColor: 'var(--bg-muted)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '6px',
+          }}
+        >
+          {backupNotice && (
+            <div style={{ fontSize: '11px', color: 'var(--badge-blue-text)', fontWeight: 500 }}>
+              {backupNotice}
+            </div>
+          )}
+          <div style={{ display: 'flex', gap: '8px' }}>
+            <button
+              type="button"
+              disabled={isBusyBackup || savedSessions.length === 0}
+              onClick={() => void handleExportBackup()}
+              style={{
+                flex: 1,
+                padding: '6px 8px',
+                borderRadius: '6px',
+                border: '1px solid var(--border-strong)',
+                backgroundColor: 'var(--bg-card)',
+                color: 'var(--text-primary)',
+                fontSize: '11.5px',
+                fontWeight: 500,
+                cursor: isBusyBackup || savedSessions.length === 0 ? 'not-allowed' : 'pointer',
+                opacity: savedSessions.length === 0 ? 0.55 : 1,
+              }}
+              title={
+                lang === 'en'
+                  ? 'Export all saved sessions & datasets to a portable .tabula.json file'
+                  : 'Ekspor seluruh riwayat sesi & data ke file cadangan .tabula.json'
+              }
+            >
+              {lang === 'en' ? 'Export Backup' : 'Ekspor Riwayat'}
+            </button>
+            <button
+              type="button"
+              disabled={isBusyBackup}
+              onClick={() => importInputRef.current?.click()}
+              style={{
+                flex: 1,
+                padding: '6px 8px',
+                borderRadius: '6px',
+                border: '1px solid var(--border-strong)',
+                backgroundColor: 'var(--bg-card)',
+                color: 'var(--text-primary)',
+                fontSize: '11.5px',
+                fontWeight: 500,
+                cursor: isBusyBackup ? 'wait' : 'pointer',
+              }}
+              title={
+                lang === 'en'
+                  ? 'Import sessions from a .tabula.json backup file'
+                  : 'Impor riwayat sesi dari file cadangan .tabula.json'
+              }
+            >
+              {lang === 'en' ? 'Import Backup' : 'Impor Riwayat'}
+            </button>
+          </div>
+          <div style={{ fontSize: '10.5px', color: 'var(--text-muted)', textAlign: 'center' }}>
+            {lang === 'en'
+              ? 'Transfer history between laptop & phone via .tabula.json'
+              : 'Pindah riwayat laptop ↔ HP lewat file .tabula.json'}
+          </div>
         </div>
       </aside>
     </div>
