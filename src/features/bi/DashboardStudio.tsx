@@ -45,6 +45,8 @@ import {
   type WorkspaceProfile,
 } from '../../core/bi/workspaces';
 import { findJoinCandidates, type SqlJoinType } from '../../core/duckdb/advancedAnalytics';
+import { PRESET_LABELS_EN } from '../../core/i18n/translations';
+import { useLanguage } from '../LanguageProvider';
 import { useSession } from '../SessionProvider';
 
 const PALETTE = ['#2563eb', '#0d9488', '#4f46e5', '#d97706', '#e11d48', '#0284c7', '#16a34a', '#7c3aed'];
@@ -286,6 +288,7 @@ export function DashboardStudio({
   sharedPayload = null,
   onExitSharedView,
 }: DashboardStudioProps): React.ReactElement {
+  const { lang, t } = useLanguage();
   const {
     dbSession,
     isDbReady,
@@ -1033,7 +1036,7 @@ export function DashboardStudio({
                     cursor: 'pointer',
                   }}
                 >
-                  Kirim WA
+                  {t.biShareWa}
                 </button>
                 <button
                   type="button"
@@ -1051,7 +1054,7 @@ export function DashboardStudio({
                     cursor: isExportingPng ? 'wait' : 'pointer',
                   }}
                 >
-                  {isExportingPng ? 'Merender PNG...' : 'Unduh PNG'}
+                  {isExportingPng ? t.biRenderingPng : t.biDownloadPng}
                 </button>
                 <button
                   type="button"
@@ -1068,7 +1071,7 @@ export function DashboardStudio({
                     cursor: 'pointer',
                   }}
                 >
-                  Keluar Presentasi (Esc)
+                  {t.biExitPresentation}
                 </button>
               </div>
             ) : (
@@ -1112,7 +1115,7 @@ export function DashboardStudio({
                       cursor: 'pointer',
                     }}
                   >
-                    + Workspace
+                    {t.biNewWorkspace}
                   </button>
                   <button
                     type="button"
@@ -1133,9 +1136,8 @@ export function DashboardStudio({
                       fontWeight: 600,
                       cursor: 'pointer',
                     }}
-                    title="Ganti peran akses: Editor (bisa ubah widget) atau Viewer (mode presentasi terkunci)"
                   >
-                    {isReadOnly ? 'Peran: Viewer' : 'Peran: Editor'}
+                    {isReadOnly ? t.biRoleViewer : t.biRoleEditor}
                   </button>
                 </div>
               )
@@ -1161,7 +1163,7 @@ export function DashboardStudio({
                       cursor: 'pointer',
                     }}
                   >
-                    + Tambah Widget
+                    {t.biAddWidget}
                   </button>
                 )}
                 {!isReadOnly && (
@@ -1179,7 +1181,7 @@ export function DashboardStudio({
                       cursor: 'pointer',
                     }}
                   >
-                    Sumber Data & Auto-Refresh
+                    {t.biConnectors}
                   </button>
                 )}
                 {!isReadOnly && activeSchema && (
@@ -1197,7 +1199,7 @@ export function DashboardStudio({
                       cursor: 'pointer',
                     }}
                   >
-                    Gabung 2 Tabel{tables.length >= 2 ? ` (${tables.length})` : ''}
+                    {t.biVisualJoin}{tables.length >= 2 ? ` (${tables.length})` : ''}
                   </button>
                 )}
                 {!isReadOnly && (
@@ -1215,7 +1217,7 @@ export function DashboardStudio({
                       cursor: 'pointer',
                     }}
                   >
-                    White-Label
+                    {t.biWhiteLabel}
                   </button>
                 )}
               </div>
@@ -1235,9 +1237,8 @@ export function DashboardStudio({
                       fontWeight: 600,
                       cursor: 'pointer',
                     }}
-                    title="Tampilkan dashboard layar penuh bersih untuk rapat atau sidang"
                   >
-                    Mode Presentasi
+                    {t.biPresentationMode}
                   </button>
                   <button
                     type="button"
@@ -1252,9 +1253,8 @@ export function DashboardStudio({
                       fontWeight: 600,
                       cursor: 'pointer',
                     }}
-                    title="Kirim ringkasan KPI rapi langsung ke WhatsApp"
                   >
-                    Kirim WA
+                    {t.biShareWa}
                   </button>
                   <button
                     type="button"
@@ -1270,9 +1270,8 @@ export function DashboardStudio({
                       fontWeight: 500,
                       cursor: isExportingPng ? 'wait' : 'pointer',
                     }}
-                    title="Unduh snapshot dashboard sebagai gambar PNG resolusi tinggi"
                   >
-                    {isExportingPng ? 'PNG...' : 'Unduh PNG'}
+                    {isExportingPng ? 'PNG...' : t.biDownloadPng}
                   </button>
                   {!sharedPayload && (
                     <>
@@ -1290,7 +1289,7 @@ export function DashboardStudio({
                           cursor: 'pointer',
                         }}
                       >
-                        Link Viewer
+                        {t.biViewerLink}
                       </button>
                       <button
                         type="button"
@@ -1305,7 +1304,7 @@ export function DashboardStudio({
                           cursor: 'pointer',
                         }}
                       >
-                        Simpan Template
+                        {t.biSaveTemplate}
                       </button>
                       {!isReadOnly && (
                         <button
@@ -1321,7 +1320,7 @@ export function DashboardStudio({
                             cursor: 'pointer',
                           }}
                         >
-                          Muat Template
+                          {t.biLoadTemplate}
                         </button>
                       )}
                     </>
@@ -1340,7 +1339,7 @@ export function DashboardStudio({
                       cursor: 'pointer',
                     }}
                   >
-                    Cetak PDF
+                    {t.biPrintPdf}
                   </button>
                 </div>
               )}
@@ -1979,10 +1978,10 @@ export function DashboardStudio({
             }}
           >
             <div style={{ fontSize: '17px', fontWeight: 700, color: 'var(--text-primary)' }}>
-              Bangun Dashboard BI Interaktif dalam 1 Klik
+              {t.biEmptyTitle}
             </div>
             <div style={{ fontSize: '13px', color: 'var(--text-muted)', maxWidth: '520px', lineHeight: 1.55 }}>
-              Unggah file Excel/CSV/Parquet, hubungkan REST JSON API / PostgreSQL Enterprise, atau coba langsung dengan data contoh untuk melihat KPI, grafik cross-filter, dan slicer global.
+              {t.biEmptySubtitle}
             </div>
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center', marginTop: '4px' }}>
               <button
@@ -2000,7 +1999,7 @@ export function DashboardStudio({
                   cursor: 'pointer',
                 }}
               >
-                Pilih Berkas Data
+                {t.biEmptyUploadBtn}
               </button>
               <button
                 type="button"
@@ -2017,42 +2016,45 @@ export function DashboardStudio({
                   cursor: 'pointer',
                 }}
               >
-                Hubungkan Google Sheets / API / DB
+                {t.biEmptyConnectBtn}
               </button>
             </div>
 
             <div style={{ width: '100%', marginTop: '14px', textAlign: 'left' }}>
               <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '8px', textAlign: 'center' }}>
-                Atau Coba Template Dashboard Siap Pakai per Industri (1-Klik):
+                {t.biPresetHeading}
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '10px' }}>
-                {INDUSTRY_BI_PRESETS.map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    disabled={!isDbReady || isUploading}
-                    onClick={() => void handleLoadIndustryPreset(preset)}
-                    style={{
-                      padding: '12px 14px',
-                      borderRadius: '8px',
-                      border: '1px solid var(--border-light)',
-                      borderTop: `3px solid ${preset.branding.accentColor}`,
-                      backgroundColor: 'var(--bg-muted)',
-                      textAlign: 'left',
-                      cursor: !isDbReady || isUploading ? 'not-allowed' : 'pointer',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: '4px',
-                    }}
-                  >
-                    <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)' }}>
-                      {preset.label}
-                    </span>
-                    <span style={{ fontSize: '11.5px', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
-                      {preset.tagline}
-                    </span>
-                  </button>
-                ))}
+                {INDUSTRY_BI_PRESETS.map((preset) => {
+                  const localized = lang === 'en' ? PRESET_LABELS_EN[preset.id] : preset;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      disabled={!isDbReady || isUploading}
+                      onClick={() => void handleLoadIndustryPreset(preset)}
+                      style={{
+                        padding: '12px 14px',
+                        borderRadius: '8px',
+                        border: '1px solid var(--border-light)',
+                        borderTop: `3px solid ${preset.branding.accentColor}`,
+                        backgroundColor: 'var(--bg-muted)',
+                        textAlign: 'left',
+                        cursor: !isDbReady || isUploading ? 'not-allowed' : 'pointer',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '4px',
+                      }}
+                    >
+                      <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)' }}>
+                        {localized.label}
+                      </span>
+                      <span style={{ fontSize: '11.5px', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                        {localized.tagline}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>

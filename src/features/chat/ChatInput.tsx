@@ -1,5 +1,6 @@
 import React, { useCallback, useRef, useState } from 'react';
 import { extractPastedTabularFile } from '../../core/parsing/detectPastedTable';
+import { useLanguage } from '../LanguageProvider';
 import { useSession } from '../SessionProvider';
 import { UploadStatus } from '../upload/UploadStatus';
 import { UploadZone } from '../upload/UploadZone';
@@ -11,7 +12,7 @@ export interface ChatInputProps {
   isStreaming: boolean;
 }
 
-const QUICK_TOOL_PILLS = [
+const QUICK_TOOL_PILLS_ID = [
   {
     label: 'Cek Kualitas & Outlier',
     prompt:
@@ -34,12 +35,37 @@ const QUICK_TOOL_PILLS = [
   },
 ];
 
+const QUICK_TOOL_PILLS_EN = [
+  {
+    label: 'Data Quality & Outliers',
+    prompt:
+      'Audit data quality, duplicate rows, missing values, and detect extreme outliers (1.5×IQR) in this table. Respond in English.',
+  },
+  {
+    label: 'Key Drivers (Correlation)',
+    prompt:
+      'Rank the columns that most strongly influence the primary metric using Pearson Correlation on this table. Respond in English.',
+  },
+  {
+    label: 'Group Hypothesis Test',
+    prompt:
+      "Run a statistical hypothesis test (Welch's t-test, p-value, and Cohen's d) across the main groups in this table. Respond in English.",
+  },
+  {
+    label: 'ML Model Recommendation',
+    prompt:
+      'Evaluate the best predictive modeling algorithms (XGBoost, Random Forest, CatBoost) with score simulation for this table. Respond in English.',
+  },
+];
+
 export function ChatInput({
   onSend,
   onStop,
   disabled,
   isStreaming,
 }: ChatInputProps): React.ReactElement {
+  const { lang } = useLanguage();
+  const quickToolPills = lang === 'en' ? QUICK_TOOL_PILLS_EN : QUICK_TOOL_PILLS_ID;
   const {
     uploadFile,
     appendUploadFile,
@@ -282,7 +308,7 @@ export function ChatInput({
               scrollbarWidth: 'none',
             }}
           >
-            {QUICK_TOOL_PILLS.map((pill, idx) => (
+            {quickToolPills.map((pill, idx) => (
               <button
                 key={idx}
                 type="button"
@@ -335,11 +361,17 @@ export function ChatInput({
               void handlePasteOnTextarea(e);
             }}
             placeholder={
-              tables.length === 0
-                ? "Ketik perintah atau 'coba data contoh'..."
-                : isStreaming
-                  ? 'Tulis perintah berikutnya ke antrian...'
-                  : 'Tulis pertanyaan analisis atau buat grafik...'
+              lang === 'en'
+                ? tables.length === 0
+                  ? "Type a command or 'try sample data'..."
+                  : isStreaming
+                    ? 'Queue your next question...'
+                    : 'Ask an analytics question or request a chart...'
+                : tables.length === 0
+                  ? "Ketik perintah atau 'coba data contoh'..."
+                  : isStreaming
+                    ? 'Tulis perintah berikutnya ke antrian...'
+                    : 'Tulis pertanyaan analisis atau buat grafik...'
             }
             disabled={disabled}
             rows={1}
@@ -382,7 +414,7 @@ export function ChatInput({
                     cursor: 'pointer',
                   }}
                 >
-                  Antrikan
+                  {lang === 'en' ? 'Queue' : 'Antrikan'}
                 </button>
               )}
 
@@ -404,9 +436,9 @@ export function ChatInput({
                   cursor: 'pointer',
                   flexShrink: 0,
                 }}
-                title="Hentikan proses saat ini"
+                title={lang === 'en' ? 'Stop current generation' : 'Hentikan proses saat ini'}
               >
-                Berhenti
+                {lang === 'en' ? 'Stop' : 'Berhenti'}
               </button>
             </div>
           ) : (
@@ -429,9 +461,9 @@ export function ChatInput({
                 cursor: input.trim() && !disabled ? 'pointer' : 'not-allowed',
                 flexShrink: 0,
               }}
-              title="Jalankan (Enter)"
+              title={lang === 'en' ? 'Run (Enter)' : 'Jalankan (Enter)'}
             >
-              Jalankan
+              {lang === 'en' ? 'Run' : 'Jalankan'}
             </button>
           )}
         </div>

@@ -18,6 +18,7 @@ import {
 import { downloadExcelWorkbook } from '../../core/parsing/extractMermaidBlocks';
 import { compareTablesByKey, runSQL } from '../../core/duckdb/runSQL';
 import type { RowObject, RunSqlArgs } from '../../core/types';
+import { useLanguage } from '../LanguageProvider';
 import { useSession } from '../SessionProvider';
 import { ChatInput } from './ChatInput';
 import { MessageBubble } from './MessageBubble';
@@ -27,6 +28,7 @@ import { rememberUploadedFileHandle } from '../../core/duckdb/initDuckDB';
 const PREVIEW_PAGE_SIZE = 50;
 
 export function ChatPanel(): React.ReactElement {
+  const { lang, t } = useLanguage();
   const {
     dbSession,
     messages,
@@ -3227,7 +3229,7 @@ export function ChatPanel(): React.ReactElement {
                       marginBottom: '10px',
                     }}
                   >
-                    Analisis Data Lokal & Terverifikasi
+                    {lang === 'en' ? 'Local & Verified Data Analytics' : 'Analisis Data Lokal & Terverifikasi'}
                   </div>
                   <div
                     style={{
@@ -3237,7 +3239,9 @@ export function ChatPanel(): React.ReactElement {
                       letterSpacing: '-0.02em',
                     }}
                   >
-                    Analisis Excel & CSV Lebih Cepat, Akurat, dan Privat
+                    {lang === 'en'
+                      ? 'Analyze Excel & CSV Faster, Accurately, and Privately'
+                      : 'Analisis Excel & CSV Lebih Cepat, Akurat, dan Privat'}
                   </div>
                   <div
                     style={{
@@ -3249,7 +3253,9 @@ export function ChatPanel(): React.ReactElement {
                       lineHeight: 1.55,
                     }}
                   >
-                    Tarik berkas Excel (.xlsx) atau CSV langsung ke sini. Seluruh baris data diproses lokal di browser Anda dengan verifikasi angka otomatis.
+                    {lang === 'en'
+                      ? 'Drop your Excel (.xlsx) or CSV file here. All rows are processed locally in your browser with automated number verification.'
+                      : 'Tarik berkas Excel (.xlsx) atau CSV langsung ke sini. Seluruh baris data diproses lokal di browser Anda dengan verifikasi angka otomatis.'}
                   </div>
 
                   <div
@@ -3270,10 +3276,12 @@ export function ChatPanel(): React.ReactElement {
                       }}
                     >
                       <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-primary)' }}>
-                        100% Privat di Browser
+                        {lang === 'en' ? '100% Private in Browser' : '100% Privat di Browser'}
                       </div>
                       <div style={{ fontSize: '11.5px', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                        Baris data mentah tidak pernah dikirim ke server luar.
+                        {lang === 'en'
+                          ? 'Raw dataset rows are never sent to external servers.'
+                          : 'Baris data mentah tidak pernah dikirim ke server luar.'}
                       </div>
                     </div>
                     <div
@@ -3285,10 +3293,12 @@ export function ChatPanel(): React.ReactElement {
                       }}
                     >
                       <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-primary)' }}>
-                        Verifikasi Angka Otomatis
+                        {lang === 'en' ? 'Auto Number Verification' : 'Verifikasi Angka Otomatis'}
                       </div>
                       <div style={{ fontSize: '11.5px', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                        Setiap angka laporan dicek ulang ke database lokal.
+                        {lang === 'en'
+                          ? 'Every reported figure is cross-checked against local DuckDB.'
+                          : 'Setiap angka laporan dicek ulang ke database lokal.'}
                       </div>
                     </div>
                     <div
@@ -3300,10 +3310,12 @@ export function ChatPanel(): React.ReactElement {
                       }}
                     >
                       <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-primary)' }}>
-                        Rapikan Data 1 Klik
+                        {lang === 'en' ? '1-Click Data Cleaning' : 'Rapikan Data 1 Klik'}
                       </div>
                       <div style={{ fontSize: '11.5px', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                        Hapus duplikat, isi sel kosong, dan unduh hasil bersih.
+                        {lang === 'en'
+                          ? 'Remove duplicates, impute missing cells, and export clean data.'
+                          : 'Hapus duplikat, isi sel kosong, dan unduh hasil bersih.'}
                       </div>
                     </div>
                   </div>
@@ -3334,7 +3346,13 @@ export function ChatPanel(): React.ReactElement {
                         opacity: !isDbReady || isUploading ? 0.65 : 1,
                       }}
                     >
-                      {isUploading ? 'Memuat Tabel...' : 'Pilih Excel / CSV / Parquet / JSON'}
+                      {isUploading
+                        ? lang === 'en'
+                          ? 'Loading Table...'
+                          : 'Memuat Tabel...'
+                        : lang === 'en'
+                          ? 'Choose Excel / CSV / Parquet / JSON'
+                          : 'Pilih Excel / CSV / Parquet / JSON'}
                     </button>
 
                     {savedSessionLabel && (
@@ -3365,9 +3383,13 @@ export function ChatPanel(): React.ReactElement {
                               !isDbReady || isUploading ? 'not-allowed' : 'pointer',
                             opacity: !isDbReady || isUploading ? 0.65 : 1,
                           }}
-                          title="Kembalikan berkas dan riwayat percakapan dari sesi sebelumnya yang tersimpan di browser ini"
+                          title={
+                            lang === 'en'
+                              ? 'Restore files and conversation history from your previous browser session'
+                              : 'Kembalikan berkas dan riwayat percakapan dari sesi sebelumnya yang tersimpan di browser ini'
+                          }
                         >
-                          Pulihkan Sesi Terakhir ({savedSessionLabel})
+                          {t.heroRestoreBtn} ({savedSessionLabel})
                         </button>
                         <button
                           type="button"
@@ -3385,9 +3407,13 @@ export function ChatPanel(): React.ReactElement {
                             cursor: 'pointer',
                             textDecoration: 'underline',
                           }}
-                          title="Hapus permanen salinan sesi terakhir dari penyimpanan browser perangkat ini"
+                          title={
+                            lang === 'en'
+                              ? 'Permanently delete saved session copy from this browser'
+                              : 'Hapus permanen salinan sesi terakhir dari penyimpanan browser perangkat ini'
+                          }
                         >
-                          Hapus riwayat
+                          {lang === 'en' ? 'Clear history' : 'Hapus riwayat'}
                         </button>
                       </div>
                     )}
@@ -3406,8 +3432,19 @@ export function ChatPanel(): React.ReactElement {
                     }}
                   >
                     {!isDbReady
-                      ? 'Menyiapkan mesin pemroses lokal...'
-                      : 'Seluruh baris data diproses lokal di browser perangkat Anda tanpa disimpan ke server.'}
+                      ? t.heroEngineLoading
+                      : lang === 'en'
+                        ? 'All rows are processed locally in your browser without server storage.'
+                        : 'Seluruh baris data diproses lokal di browser perangkat Anda tanpa disimpan ke server.'}{' '}
+                    ·{' '}
+                    <a
+                      href="/privacy.html"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{ color: 'var(--text-secondary)', textDecoration: 'underline' }}
+                    >
+                      {t.privacyLink}
+                    </a>
                   </div>
                 </div>
               ) : (

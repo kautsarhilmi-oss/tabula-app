@@ -13,6 +13,7 @@ import {
 } from '../core/deepseek/client';
 import { ChatPanel } from './chat/ChatPanel';
 import { ErrorBoundary } from './ErrorBoundary';
+import { useLanguage } from './LanguageProvider';
 import { DeleteSessionButton } from './session/DeleteSessionButton';
 import { SessionInfo } from './session/SessionInfo';
 import { useSession } from './SessionProvider';
@@ -21,6 +22,7 @@ import { TracePanel } from './trace/TracePanel';
 const DashboardStudio = lazy(() => import('./bi/DashboardStudio'));
 
 export function AppShell(): React.ReactElement {
+  const { lang, toggleLang, t } = useLanguage();
   const {
     apiKeyOverride,
     setApiKeyOverride,
@@ -173,16 +175,16 @@ export function AppShell(): React.ReactElement {
 
   const connectionLabel =
     connectionState === 'offline'
-      ? 'Offline · Lokal'
+      ? t.connOffline
       : connectionState === 'missing'
-        ? 'API'
+        ? t.connApi
         : connectionState === 'checking'
-          ? 'Memeriksa...'
+          ? t.connChecking
           : connectionState === 'invalid'
-            ? 'API Ditolak'
+            ? t.connRejected
             : connectionState === 'unreachable'
-              ? 'Lokal'
-              : 'Aktif';
+              ? t.connLocal
+              : t.connActive;
 
   const connectionColor =
     connectionState === 'valid'
@@ -195,16 +197,16 @@ export function AppShell(): React.ReactElement {
 
   const connectionTitle =
     connectionState === 'offline'
-      ? 'Perangkat sedang offline. Analisis DuckDB-WASM, SQL, pembersihan data, dan ekspor tetap berjalan 100% lokal di browser.'
+      ? t.connOfflineTitle
       : connectionState === 'valid'
-        ? `Koneksi API terverifikasi (${effectiveProvider})`
+        ? `${t.connValidTitle} (${effectiveProvider})`
         : connectionState === 'invalid'
-          ? 'Kunci API ditolak server. Analisis tetap berjalan 100% lokal. Klik untuk mengganti kunci.'
+          ? t.connInvalidTitle
           : connectionState === 'unreachable'
-            ? 'Server API belum bisa dihubungi. Analisis tetap berjalan lokal.'
+            ? t.connUnreachableTitle
             : connectionState === 'checking'
-              ? 'Sedang memeriksa kunci API...'
-              : 'Atur kunci koneksi layanan bahasa';
+              ? t.connCheckingTitle
+              : t.connMissingTitle;
 
   const completedTurns = messages.filter(
     (m) => m.role === 'assistant' && !m.isStreaming && m.content.trim().length > 0
@@ -319,7 +321,7 @@ export function AppShell(): React.ReactElement {
                 cursor: 'pointer',
               }}
             >
-              Chat
+              {t.navChat}
             </button>
             <button
               type="button"
@@ -335,13 +337,13 @@ export function AppShell(): React.ReactElement {
                 cursor: 'pointer',
               }}
             >
-              Dashboard BI
+              {t.navBi}
             </button>
           </div>
           <SessionInfo />
         </div>
 
-        {/* Right: Theme Switcher, Audit, Mode, API, Reset */}
+        {/* Right: Language, Theme Switcher, Audit, Mode, API, Reset */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
           {swUpdateReg && (
             <button
@@ -360,20 +362,42 @@ export function AppShell(): React.ReactElement {
                 fontWeight: 600,
                 cursor: 'pointer',
               }}
-              title="Versi baru Tabula tersedia. Klik untuk memuat ulang."
+              title={t.swUpdateBanner}
             >
-              Muat Ulang
+              {t.swUpdateBtn}
             </button>
           )}
+
+          {/* Compact ID / EN Language Switcher */}
+          <button
+            type="button"
+            onClick={toggleLang}
+            aria-label={lang === 'id' ? 'Switch language to English' : 'Ubah bahasa ke Bahasa Indonesia'}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              height: '28px',
+              padding: '0 8px',
+              borderRadius: '6px',
+              border: '1px solid var(--border-strong)',
+              backgroundColor: 'var(--bg-card)',
+              color: 'var(--text-primary)',
+              fontSize: '11px',
+              fontWeight: 700,
+              letterSpacing: '0.03em',
+              cursor: 'pointer',
+            }}
+            title={lang === 'id' ? 'Switch to English (EN)' : 'Ganti ke Bahasa Indonesia (ID)'}
+          >
+            {lang === 'id' ? 'EN' : 'ID'}
+          </button>
+
           {/* Compact Icon-Only Light / Dark Theme Toggle Button */}
           <button
             type="button"
             onClick={toggleTheme}
-            aria-label={
-              uiTheme === 'light'
-                ? 'Ubah ke tampilan Hitam (Gelap)'
-                : 'Ubah ke tampilan Putih (Terang)'
-            }
+            aria-label={uiTheme === 'light' ? t.themeToDark : t.themeToLight}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -387,11 +411,7 @@ export function AppShell(): React.ReactElement {
               color: 'var(--text-secondary)',
               cursor: 'pointer',
             }}
-            title={
-              uiTheme === 'light'
-                ? 'Ubah ke tampilan Hitam (Gelap)'
-                : 'Ubah ke tampilan Putih (Terang)'
-            }
+            title={uiTheme === 'light' ? t.themeToDark : t.themeToLight}
           >
             {uiTheme === 'light' ? (
               <svg
@@ -440,10 +460,15 @@ export function AppShell(): React.ReactElement {
               fontWeight: 500,
               cursor: 'pointer',
             }}
-            title="Panel Audit Performa, Keamanan Privasi & Akurasi Sistem"
+            title={
+              lang === 'en'
+                ? 'Performance, Privacy & Faithfulness Audit Panel'
+                : 'Panel Audit Performa, Keamanan Privasi & Akurasi Sistem'
+            }
           >
             <span>
-              Audit Sistem{completedTurns > 0 ? ` (${completedTurns})` : ''}
+              {lang === 'en' ? 'System Audit' : 'Audit Sistem'}
+              {completedTurns > 0 ? ` (${completedTurns})` : ''}
             </span>
           </button>
 
@@ -476,7 +501,13 @@ export function AppShell(): React.ReactElement {
                     cursor: 'pointer',
                   }}
                 >
-                  {m.id === 'deepseek-v4-flash' ? 'Cepat' : 'Lengkap'}
+                  {m.id === 'deepseek-v4-flash'
+                    ? lang === 'en'
+                      ? 'Fast'
+                      : 'Cepat'
+                    : lang === 'en'
+                      ? 'Deep'
+                      : 'Lengkap'}
                 </button>
               );
             })}

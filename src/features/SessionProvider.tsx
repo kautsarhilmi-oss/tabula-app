@@ -17,6 +17,7 @@ import {
   type TraceBuffer,
 } from '../core/agent/trace';
 import { STORAGE_KEYS, type DeepSeekModelOptionId } from '../core/constants';
+import { loadStoredLanguage } from '../core/i18n/translations';
 import {
   loadStoredApiKey,
   loadStoredModelId,
@@ -1054,9 +1055,21 @@ export function SessionProvider({ children }: SessionProviderProps): React.React
       abortControllerRef.current = controller;
 
       try {
+        const agentMessages =
+          loadStoredLanguage() === 'en' && conversationForAgent.length > 0
+            ? conversationForAgent.map((m, idx) =>
+                idx === conversationForAgent.length - 1 && m.role === 'user'
+                  ? {
+                      ...m,
+                      content: `${m.content}\n\n[Language Instruction: Respond clearly and professionally in English.]`,
+                    }
+                  : m
+              )
+            : conversationForAgent;
+
         await runAgentTurn({
           session: dbSession,
-          messages: conversationForAgent,
+          messages: agentMessages,
           ablationConfig: activeAblationSnapshot,
           traceBuffer: traceBufferRef.current,
           abortSignal: controller.signal,
