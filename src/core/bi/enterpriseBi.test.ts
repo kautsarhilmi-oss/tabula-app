@@ -6,6 +6,11 @@ import {
   normalizeGoogleSheetsCsvUrl,
   validateReadOnlyConnectorSql,
 } from './connectors';
+import {
+  buildCompanionLookupCsvFile,
+  buildWhatsAppKpiSummary,
+  buildWhatsAppShareUrl,
+} from './dashboardExport';
 import { INDUSTRY_BI_PRESETS } from './industryPresets';
 import {
   buildAutoDashboardConfig,
@@ -244,5 +249,30 @@ describe('Enterprise BI Modules 1-3 (Dashboard Engine, Connectors, Workspaces)',
       expect(lines.length).toBeGreaterThan(20);
       expect(lines[0]?.split(',').length).toBeGreaterThanOrEqual(4);
     }
+  });
+
+  it('formats WhatsApp KPI summary and builds companion lookup table for 1-click Visual Join', async () => {
+    const schema = makeMockSalesSchema();
+    const config = buildAutoDashboardConfig(schema);
+    const kpiId = config.widgets[0]!.id;
+    const summary = buildWhatsAppKpiSummary({
+      config,
+      results: {
+        [kpiId]: { widgetId: kpiId, kpiValue: 4, kpiFormatted: '4', durationMs: 2 },
+      },
+      slicers: { kota: ['Jakarta'] },
+      branding: { ...DEFAULT_BRANDING, companyName: 'PT Nusantara Data' },
+    });
+    expect(summary).toContain('*');
+    expect(summary).toContain('PT Nusantara Data');
+    expect(summary).toContain('kota (Jakarta)');
+    expect(buildWhatsAppShareUrl(summary)).toContain('https://wa.me/?text=');
+
+    const companion = buildCompanionLookupCsvFile(schema);
+    expect(companion).not.toBeNull();
+    expect(companion?.keyColumn).toBe('kota');
+    const csvText = await companion!.file.text();
+    expect(csvText).toContain('kota,target_bulanan_juta,pic_penanggung_jawab,prioritas_wilayah');
+    expect(csvText).toContain('Jakarta');
   });
 });

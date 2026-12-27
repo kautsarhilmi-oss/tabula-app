@@ -25,6 +25,12 @@ import {
   type WidgetType,
 } from '../../core/bi/dashboardEngine';
 import {
+  buildCompanionLookupCsvFile,
+  buildWhatsAppKpiSummary,
+  buildWhatsAppShareUrl,
+  renderDashboardToPngBlob,
+} from '../../core/bi/dashboardExport';
+import {
   INDUSTRY_BI_PRESETS,
   type IndustryPresetSpec,
 } from '../../core/bi/industryPresets';
@@ -38,6 +44,7 @@ import {
   type SharedDashboardPayload,
   type WorkspaceProfile,
 } from '../../core/bi/workspaces';
+import { findJoinCandidates, type SqlJoinType } from '../../core/duckdb/advancedAnalytics';
 import { useSession } from '../SessionProvider';
 
 const PALETTE = ['#2563eb', '#0d9488', '#4f46e5', '#d97706', '#e11d48', '#0284c7', '#16a34a', '#7c3aed'];
@@ -285,7 +292,9 @@ export function DashboardStudio({
     tables,
     tableSchemas,
     uploadFile,
+    joinTablesInDb,
     isUploading,
+    isCleaningTable,
   } = useSession();
 
   const [workspaces, setWorkspaces] = useState<WorkspaceProfile[]>(() => loadWorkspaces());
@@ -302,7 +311,17 @@ export function DashboardStudio({
   const [showAddWidget, setShowAddWidget] = useState<boolean>(false);
   const [showConnectors, setShowConnectors] = useState<boolean>(false);
   const [showBranding, setShowBranding] = useState<boolean>(false);
+  const [showJoinPanel, setShowJoinPanel] = useState<boolean>(false);
+  const [isPresentationMode, setIsPresentationMode] = useState<boolean>(false);
+  const [isExportingPng, setIsExportingPng] = useState<boolean>(false);
   const [statusToast, setStatusToast] = useState<string | null>(null);
+
+  // Visual Multi-Table Join form state
+  const [joinLeftTable, setJoinLeftTable] = useState<string>('');
+  const [joinRightTable, setJoinRightTable] = useState<string>('');
+  const [joinLeftCol, setJoinLeftCol] = useState<string>('');
+  const [joinRightCol, setJoinRightCol] = useState<string>('');
+  const [joinType, setJoinType] = useState<SqlJoinType>('LEFT');
 
   // Add Widget form state
   const [newWidgetTitle, setNewWidgetTitle] = useState<string>('');
@@ -349,7 +368,7 @@ export function DashboardStudio({
     [activeWorkspace.id]
   );
 
-  const isReadOnly = Boolean(sharedPayload) || activeWorkspace.role === 'viewer';
+  const isReadOnly = Boolean(sharedPayload) || activeWorkspace.role === 'viewer' || isPresentationMode;
   const branding = sharedPayload ? sharedPayload.branding : activeWorkspace.branding;
   const accent = branding.accentColor || '#2563eb';
 
@@ -724,21 +743,195 @@ export function DashboardStudio({
     [isDbReady, isUploading, notify, updateActiveWorkspace, uploadFile]
   );
 
+  const joinCandidates = useMemo(() => findJoinCandidates(tableSchemas), [tableSchemas]);
+
+  // Auto-populate Visual Join table/column selections when schemas change
+  useEffect(() => {
+    if (tableSchemas.length < 2) return;
+    const firstCand = joinCandidates[0];
+    if (firstCand) {
+      setJoinLeftTable((prev) => (tableSchemas.some((s) => s.tableName === prev) ? prev : firstCand.leftTable));
+      setJoinRightTable((prev) => (tableSchemas.some((s) => s.tableName === prev) ? prev : firstCand.rightTable));
+      setJoinLeftCol((prev) => prev || firstCand.joinCol);
+      setJoinRightCol((prev) => prev || firstCand.rightJoinCol || firstCand.joinCol);
+    } else {
+      const left = tableSchemas[0]!;
+      const right = tableSchemas[1]!;
+      setJoinLeftTable((prev) => (tableSchemas.some((s) => s.tableName === prev) ? prev : left.tableName));
+      setJoinRightTable((prev) => (tableSchemas.some((s) => s.tableName === prev) ? prev : right.tableName));
+      setJoinLeftCol((prev) => prev || left.columns[0]?.name || '');
+      setJoinRightCol((prev) => prev || right.columns[0]?.name || '');
+    }
+  }, [joinCandidates, tableSchemas]);
+
+  // Allow exiting Presentation Mode with Escape key
+  useEffect(() => {
+    if (!isPresentationMode) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsPresentationMode(false);
+        if (document.fullscreenElement) {
+          void document.exitFullscreen().catch(() => {});
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isPresentationMode]);
+
+  const handleTogglePresentation = useCallback(() => {
+    setIsPresentationMode((prev) => {
+      const next = !prev;
+      if (next) {
+        setShowAddWidget(false);
+        setShowConnectors(false);
+        setShowBranding(false);
+        setShowJoinPanel(false);
+        if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+          void document.documentElement.requestFullscreen().catch(() => {});
+        }
+      } else if (document.fullscreenElement && document.exitFullscreen) {
+        void document.exitFullscreen().catch(() => {});
+      }
+      return next;
+    });
+  }, []);
+
+  const handleShareWhatsApp = useCallback(async () => {
+    if (!activeDashboard) return;
+    const effectiveSlicers = sharedPayload ? sharedPayload.slicers : slicers;
+    const hash = encodeShareableDashboardHash({
+      version: 1,
+      sharedAt: new Date().toISOString(),
+      workspaceName: activeWorkspace.name,
+      branding,
+      dashboard: activeDashboard,
+      slicers: effectiveSlicers,
+      snapshotResults: widgetResults,
+    });
+    const fullUrl = `${window.location.origin}${window.location.pathname}${hash}`;
+    const summary = buildWhatsAppKpiSummary({
+      config: activeDashboard,
+      results: widgetResults,
+      slicers: effectiveSlicers,
+      branding,
+      shareUrl: fullUrl.length <= 1600 ? fullUrl : undefined,
+    });
+    try {
+      await navigator.clipboard.writeText(summary);
+    } catch {
+      // Clipboard may be blocked in some contexts; WhatsApp intent still works
+    }
+    window.open(buildWhatsAppShareUrl(summary), '_blank', 'noopener,noreferrer');
+    notify('Ringkasan KPI dibuka di WhatsApp & disalin ke clipboard.');
+  }, [activeDashboard, activeWorkspace.name, branding, notify, sharedPayload, slicers, widgetResults]);
+
+  const handleDownloadPng = useCallback(async () => {
+    if (!activeDashboard || isExportingPng) return;
+    setIsExportingPng(true);
+    try {
+      const blob = await renderDashboardToPngBlob({
+        config: activeDashboard,
+        results: widgetResults,
+        slicers: sharedPayload ? sharedPayload.slicers : slicers,
+        branding,
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const slug = activeDashboard.title.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+      a.href = url;
+      a.download = `${slug || 'tabula_dashboard'}.png`;
+      a.click();
+      URL.revokeObjectURL(url);
+      notify('Gambar PNG Dashboard (HD) berhasil diunduh.');
+    } catch (err: unknown) {
+      notify(`Gagal mengunduh PNG: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setIsExportingPng(false);
+    }
+  }, [activeDashboard, branding, isExportingPng, notify, sharedPayload, slicers, widgetResults]);
+
+  const handleLoadCompanionDemoTable = useCallback(async () => {
+    if (!activeSchema || !isDbReady || isUploading) return;
+    const companion = buildCompanionLookupCsvFile(activeSchema);
+    if (!companion) {
+      notify('Tabel aktif tidak memiliki kolom kategori yang cocok untuk tabel referensi.');
+      return;
+    }
+    await uploadFile(companion.file, true);
+    setJoinLeftTable(activeSchema.tableName);
+    setJoinLeftCol(companion.keyColumn);
+    setJoinRightCol(companion.keyColumn);
+    notify(`Tabel referensi "${companion.file.name}" siap digabung lewat kolom "${companion.keyColumn}".`);
+  }, [activeSchema, isDbReady, isUploading, notify, uploadFile]);
+
+  const handleExecuteVisualJoin = useCallback(async () => {
+    if (!joinLeftTable || !joinRightTable || !joinLeftCol || !joinRightCol) {
+      notify('Pilih kedua tabel dan kolom kunci terlebih dahulu.');
+      return;
+    }
+    if (joinLeftTable === joinRightTable) {
+      notify('Pilih dua tabel yang berbeda untuk digabungkan.');
+      return;
+    }
+    const joinedName = await joinTablesInDb(
+      joinLeftTable,
+      joinRightTable,
+      joinLeftCol,
+      joinRightCol,
+      joinType
+    );
+    if (joinedName) {
+      setSelectedTableName(joinedName);
+      setSlicers({});
+      setShowJoinPanel(false);
+      notify(`Tabel gabungan "${joinedName}" berhasil dibuat & langsung aktif di Dashboard BI!`);
+    }
+  }, [joinLeftCol, joinLeftTable, joinRightCol, joinRightTable, joinTablesInDb, joinType, notify]);
+
+  const leftJoinSchema = useMemo(
+    () => tableSchemas.find((s) => s.tableName === joinLeftTable) ?? null,
+    [joinLeftTable, tableSchemas]
+  );
+  const rightJoinSchema = useMemo(
+    () => tableSchemas.find((s) => s.tableName === joinRightTable) ?? null,
+    [joinRightTable, tableSchemas]
+  );
+
   const activeFilterCount = Object.values(slicers).reduce((acc, arr) => acc + arr.length, 0);
   const kpiWidgets = activeDashboard?.widgets.filter((w) => w.type === 'kpi') ?? [];
   const visualWidgets = activeDashboard?.widgets.filter((w) => w.type !== 'kpi') ?? [];
 
   return (
     <div
-      style={{
-        flex: 1,
-        minHeight: 0,
-        overflowY: 'auto',
-        backgroundColor: 'var(--bg-app)',
-        padding: '16px',
-      }}
+      style={
+        isPresentationMode
+          ? {
+              position: 'fixed',
+              inset: 0,
+              zIndex: 9999,
+              overflowY: 'auto',
+              backgroundColor: 'var(--bg-app)',
+              padding: '24px 32px',
+            }
+          : {
+              flex: 1,
+              minHeight: 0,
+              overflowY: 'auto',
+              backgroundColor: 'var(--bg-app)',
+              padding: '16px',
+            }
+      }
     >
-      <div style={{ maxWidth: '1160px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+      <div
+        style={{
+          maxWidth: isPresentationMode ? '1380px' : '1160px',
+          margin: '0 auto',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '14px',
+        }}
+      >
         <input
           ref={fileInputRef}
           type="file"
@@ -823,84 +1016,49 @@ export function DashboardStudio({
               </div>
             </div>
 
-            {!sharedPayload && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                <select
-                  aria-label="Pilih Workspace"
-                  value={activeWorkspace.id}
-                  onChange={(e) => {
-                    setActiveWorkspaceId(e.target.value);
-                    saveActiveWorkspaceId(e.target.value);
-                  }}
-                  style={{
-                    height: '30px',
-                    padding: '0 8px',
-                    borderRadius: '6px',
-                    border: '1px solid var(--border-strong)',
-                    backgroundColor: 'var(--bg-muted)',
-                    color: 'var(--text-primary)',
-                    fontSize: '12px',
-                  }}
-                >
-                  {workspaces.map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {w.name}
-                    </option>
-                  ))}
-                </select>
+            {isPresentationMode ? (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                 <button
                   type="button"
-                  onClick={handleCreateWorkspace}
+                  onClick={() => void handleShareWhatsApp()}
                   style={{
-                    height: '30px',
-                    padding: '0 9px',
+                    height: '32px',
+                    padding: '0 12px',
                     borderRadius: '6px',
-                    border: '1px solid var(--border-strong)',
+                    border: '1px solid #16a34a',
                     backgroundColor: 'var(--bg-card)',
-                    color: 'var(--text-secondary)',
-                    fontSize: '11.5px',
-                    fontWeight: 500,
-                    cursor: 'pointer',
-                  }}
-                >
-                  + Workspace
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateActiveWorkspace((ws) => ({
-                      ...ws,
-                      role: ws.role === 'editor' ? 'viewer' : 'editor',
-                    }))
-                  }
-                  style={{
-                    height: '30px',
-                    padding: '0 9px',
-                    borderRadius: '6px',
-                    border: '1px solid var(--border-strong)',
-                    backgroundColor: isReadOnly ? 'var(--badge-amber-bg)' : 'var(--badge-green-bg)',
-                    color: isReadOnly ? 'var(--badge-amber-text)' : 'var(--badge-green-text)',
-                    fontSize: '11.5px',
+                    color: '#15803d',
+                    fontSize: '12px',
                     fontWeight: 600,
                     cursor: 'pointer',
                   }}
-                  title="Ganti peran akses: Editor (bisa ubah widget) atau Viewer (mode presentasi terkunci)"
                 >
-                  {isReadOnly ? 'Peran: Viewer' : 'Peran: Editor'}
+                  Kirim WA
                 </button>
-              </div>
-            )}
-          </div>
-
-          {/* Action Buttons Row */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-              {!isReadOnly && activeSchema && (
                 <button
                   type="button"
-                  onClick={() => setShowAddWidget((v) => !v)}
+                  onClick={() => void handleDownloadPng()}
+                  disabled={isExportingPng}
                   style={{
-                    padding: '6px 11px',
+                    height: '32px',
+                    padding: '0 12px',
+                    borderRadius: '6px',
+                    border: '1px solid var(--border-strong)',
+                    backgroundColor: 'var(--bg-card)',
+                    color: 'var(--text-primary)',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    cursor: isExportingPng ? 'wait' : 'pointer',
+                  }}
+                >
+                  {isExportingPng ? 'Merender PNG...' : 'Unduh PNG'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleTogglePresentation}
+                  style={{
+                    height: '32px',
+                    padding: '0 14px',
                     borderRadius: '6px',
                     border: 'none',
                     backgroundColor: accent,
@@ -910,86 +1068,233 @@ export function DashboardStudio({
                     cursor: 'pointer',
                   }}
                 >
-                  + Tambah Widget
+                  Keluar Presentasi (Esc)
                 </button>
-              )}
-              {!isReadOnly && (
-                <button
-                  type="button"
-                  onClick={() => setShowConnectors((v) => !v)}
-                  style={{
-                    padding: '6px 11px',
-                    borderRadius: '6px',
-                    border: '1px solid var(--border-strong)',
-                    backgroundColor: showConnectors ? 'var(--bg-subtle)' : 'var(--bg-card)',
-                    color: 'var(--text-primary)',
-                    fontSize: '12px',
-                    fontWeight: 500,
-                    cursor: 'pointer',
-                  }}
-                >
-                  Sumber Data & Auto-Refresh
-                </button>
-              )}
-              {!isReadOnly && (
-                <button
-                  type="button"
-                  onClick={() => setShowBranding((v) => !v)}
-                  style={{
-                    padding: '6px 11px',
-                    borderRadius: '6px',
-                    border: '1px solid var(--border-strong)',
-                    backgroundColor: showBranding ? 'var(--bg-subtle)' : 'var(--bg-card)',
-                    color: 'var(--text-primary)',
-                    fontSize: '12px',
-                    fontWeight: 500,
-                    cursor: 'pointer',
-                  }}
-                >
-                  White-Label
-                </button>
-              )}
-            </div>
+              </div>
+            ) : (
+              !sharedPayload && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                  <select
+                    aria-label="Pilih Workspace"
+                    value={activeWorkspace.id}
+                    onChange={(e) => {
+                      setActiveWorkspaceId(e.target.value);
+                      saveActiveWorkspaceId(e.target.value);
+                    }}
+                    style={{
+                      height: '30px',
+                      padding: '0 8px',
+                      borderRadius: '6px',
+                      border: '1px solid var(--border-strong)',
+                      backgroundColor: 'var(--bg-muted)',
+                      color: 'var(--text-primary)',
+                      fontSize: '12px',
+                    }}
+                  >
+                    {workspaces.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.name}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={handleCreateWorkspace}
+                    style={{
+                      height: '30px',
+                      padding: '0 9px',
+                      borderRadius: '6px',
+                      border: '1px solid var(--border-strong)',
+                      backgroundColor: 'var(--bg-card)',
+                      color: 'var(--text-secondary)',
+                      fontSize: '11.5px',
+                      fontWeight: 500,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    + Workspace
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateActiveWorkspace((ws) => ({
+                        ...ws,
+                        role: ws.role === 'editor' ? 'viewer' : 'editor',
+                      }))
+                    }
+                    style={{
+                      height: '30px',
+                      padding: '0 9px',
+                      borderRadius: '6px',
+                      border: '1px solid var(--border-strong)',
+                      backgroundColor: isReadOnly ? 'var(--badge-amber-bg)' : 'var(--badge-green-bg)',
+                      color: isReadOnly ? 'var(--badge-amber-text)' : 'var(--badge-green-text)',
+                      fontSize: '11.5px',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                    }}
+                    title="Ganti peran akses: Editor (bisa ubah widget) atau Viewer (mode presentasi terkunci)"
+                  >
+                    {isReadOnly ? 'Peran: Viewer' : 'Peran: Editor'}
+                  </button>
+                </div>
+              )
+            )}
+          </div>
 
-            {activeDashboard && (
+          {/* Action Buttons Row (hidden in Presentation Mode for clean boardroom view) */}
+          {!isPresentationMode && (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                {!sharedPayload && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={handleShareReadOnlyLink}
-                      style={{
-                        padding: '6px 10px',
-                        borderRadius: '6px',
-                        border: '1px solid var(--border-strong)',
-                        backgroundColor: 'var(--bg-card)',
-                        color: 'var(--text-primary)',
-                        fontSize: '11.5px',
-                        fontWeight: 500,
-                        cursor: 'pointer',
-                      }}
-                    >
-                      Bagikan Link Viewer
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleExportTemplate}
-                      style={{
-                        padding: '6px 10px',
-                        borderRadius: '6px',
-                        border: '1px solid var(--border-strong)',
-                        backgroundColor: 'var(--bg-card)',
-                        color: 'var(--text-secondary)',
-                        fontSize: '11.5px',
-                        cursor: 'pointer',
-                      }}
-                    >
-                      Simpan Template
-                    </button>
-                    {!isReadOnly && (
+                {!isReadOnly && activeSchema && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAddWidget((v) => !v)}
+                    style={{
+                      padding: '6px 11px',
+                      borderRadius: '6px',
+                      border: 'none',
+                      backgroundColor: accent,
+                      color: '#ffffff',
+                      fontSize: '12px',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    + Tambah Widget
+                  </button>
+                )}
+                {!isReadOnly && (
+                  <button
+                    type="button"
+                    onClick={() => setShowConnectors((v) => !v)}
+                    style={{
+                      padding: '6px 11px',
+                      borderRadius: '6px',
+                      border: '1px solid var(--border-strong)',
+                      backgroundColor: showConnectors ? 'var(--bg-subtle)' : 'var(--bg-card)',
+                      color: 'var(--text-primary)',
+                      fontSize: '12px',
+                      fontWeight: 500,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Sumber Data & Auto-Refresh
+                  </button>
+                )}
+                {!isReadOnly && activeSchema && (
+                  <button
+                    type="button"
+                    onClick={() => setShowJoinPanel((v) => !v)}
+                    style={{
+                      padding: '6px 11px',
+                      borderRadius: '6px',
+                      border: '1px solid var(--border-strong)',
+                      backgroundColor: showJoinPanel ? 'var(--bg-subtle)' : 'var(--bg-card)',
+                      color: 'var(--text-primary)',
+                      fontSize: '12px',
+                      fontWeight: 500,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Gabung 2 Tabel{tables.length >= 2 ? ` (${tables.length})` : ''}
+                  </button>
+                )}
+                {!isReadOnly && (
+                  <button
+                    type="button"
+                    onClick={() => setShowBranding((v) => !v)}
+                    style={{
+                      padding: '6px 11px',
+                      borderRadius: '6px',
+                      border: '1px solid var(--border-strong)',
+                      backgroundColor: showBranding ? 'var(--bg-subtle)' : 'var(--bg-card)',
+                      color: 'var(--text-primary)',
+                      fontSize: '12px',
+                      fontWeight: 500,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    White-Label
+                  </button>
+                )}
+              </div>
+
+              {activeDashboard && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    onClick={handleTogglePresentation}
+                    style={{
+                      padding: '6px 11px',
+                      borderRadius: '6px',
+                      border: '1px solid var(--border-strong)',
+                      backgroundColor: 'var(--bg-muted)',
+                      color: 'var(--text-primary)',
+                      fontSize: '11.5px',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                    }}
+                    title="Tampilkan dashboard layar penuh bersih untuk rapat atau sidang"
+                  >
+                    Mode Presentasi
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleShareWhatsApp()}
+                    style={{
+                      padding: '6px 10px',
+                      borderRadius: '6px',
+                      border: '1px solid #16a34a',
+                      backgroundColor: 'var(--bg-card)',
+                      color: '#15803d',
+                      fontSize: '11.5px',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                    }}
+                    title="Kirim ringkasan KPI rapi langsung ke WhatsApp"
+                  >
+                    Kirim WA
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDownloadPng()}
+                    disabled={isExportingPng}
+                    style={{
+                      padding: '6px 10px',
+                      borderRadius: '6px',
+                      border: '1px solid var(--border-strong)',
+                      backgroundColor: 'var(--bg-card)',
+                      color: 'var(--text-primary)',
+                      fontSize: '11.5px',
+                      fontWeight: 500,
+                      cursor: isExportingPng ? 'wait' : 'pointer',
+                    }}
+                    title="Unduh snapshot dashboard sebagai gambar PNG resolusi tinggi"
+                  >
+                    {isExportingPng ? 'PNG...' : 'Unduh PNG'}
+                  </button>
+                  {!sharedPayload && (
+                    <>
                       <button
                         type="button"
-                        onClick={() => templateInputRef.current?.click()}
+                        onClick={handleShareReadOnlyLink}
+                        style={{
+                          padding: '6px 10px',
+                          borderRadius: '6px',
+                          border: '1px solid var(--border-strong)',
+                          backgroundColor: 'var(--bg-card)',
+                          color: 'var(--text-primary)',
+                          fontSize: '11.5px',
+                          fontWeight: 500,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        Link Viewer
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleExportTemplate}
                         style={{
                           padding: '6px 10px',
                           borderRadius: '6px',
@@ -1000,30 +1305,47 @@ export function DashboardStudio({
                           cursor: 'pointer',
                         }}
                       >
-                        Muat Template
+                        Simpan Template
                       </button>
-                    )}
-                  </>
-                )}
-                <button
-                  type="button"
-                  onClick={handlePrintBrandedPdf}
-                  style={{
-                    padding: '6px 11px',
-                    borderRadius: '6px',
-                    border: `1px solid ${accent}`,
-                    backgroundColor: 'var(--bg-card)',
-                    color: accent,
-                    fontSize: '11.5px',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                  }}
-                >
-                  Cetak PDF Dashboard
-                </button>
-              </div>
-            )}
-          </div>
+                      {!isReadOnly && (
+                        <button
+                          type="button"
+                          onClick={() => templateInputRef.current?.click()}
+                          style={{
+                            padding: '6px 10px',
+                            borderRadius: '6px',
+                            border: '1px solid var(--border-strong)',
+                            backgroundColor: 'var(--bg-card)',
+                            color: 'var(--text-secondary)',
+                            fontSize: '11.5px',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          Muat Template
+                        </button>
+                      )}
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handlePrintBrandedPdf}
+                    style={{
+                      padding: '6px 11px',
+                      borderRadius: '6px',
+                      border: `1px solid ${accent}`,
+                      backgroundColor: 'var(--bg-card)',
+                      color: accent,
+                      fontSize: '11.5px',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Cetak PDF
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
 
           {statusToast && (
             <div style={{ fontSize: '12px', color: 'var(--badge-blue-text)', fontWeight: 500 }}>
@@ -1031,6 +1353,216 @@ export function DashboardStudio({
             </div>
           )}
         </div>
+
+        {/* Visual Multi-Table Auto-Join Drawer */}
+        {showJoinPanel && !isReadOnly && (
+          <div
+            style={{
+              backgroundColor: 'var(--bg-card)',
+              border: '1px solid var(--border-strong)',
+              borderRadius: '10px',
+              padding: '14px 16px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '12px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+              <div>
+                <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--text-primary)' }}>
+                  Gabung 2 Tabel Secara Visual (Auto-Join Tanpa SQL)
+                </div>
+                <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+                  Padukan 2 file (misal Penjualan + Target Cabang) lewat kolom kunci menjadi tabel gabungan baru di DuckDB lokal.
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                style={{
+                  padding: '5px 10px',
+                  borderRadius: '6px',
+                  border: '1px solid var(--border-strong)',
+                  backgroundColor: 'var(--bg-muted)',
+                  color: 'var(--text-primary)',
+                  fontSize: '11.5px',
+                  fontWeight: 500,
+                  cursor: 'pointer',
+                }}
+              >
+                + Unggah Tabel ke-2
+              </button>
+            </div>
+
+            {tableSchemas.length < 2 ? (
+              <div
+                style={{
+                  padding: '12px 14px',
+                  borderRadius: '8px',
+                  backgroundColor: 'var(--bg-subtle)',
+                  border: '1px dashed var(--border-strong)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '12px',
+                  flexWrap: 'wrap',
+                }}
+              >
+                <span style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+                  Saat ini baru ada <strong>1 tabel</strong> aktif. Unggah file ke-2 atau buat tabel target pendamping otomatis untuk langsung mencoba fitur Join.
+                </span>
+                {activeSchema && (
+                  <button
+                    type="button"
+                    disabled={isUploading}
+                    onClick={() => void handleLoadCompanionDemoTable()}
+                    style={{
+                      padding: '6px 12px',
+                      borderRadius: '6px',
+                      border: 'none',
+                      backgroundColor: accent,
+                      color: '#ffffff',
+                      fontSize: '12px',
+                      fontWeight: 600,
+                      cursor: isUploading ? 'wait' : 'pointer',
+                    }}
+                  >
+                    Buat Tabel Target Pendamping (1-Klik)
+                  </button>
+                )}
+              </div>
+            ) : (
+              <>
+                {joinCandidates.length > 0 && (
+                  <div style={{ fontSize: '11.5px', color: 'var(--badge-green-text)', backgroundColor: 'var(--badge-green-bg)', padding: '6px 10px', borderRadius: '6px' }}>
+                    Kolom kunci cocok terdeteksi otomatis: <strong>{joinCandidates[0]!.leftTable}.{joinCandidates[0]!.joinCol}</strong> = <strong>{joinCandidates[0]!.rightTable}.{joinCandidates[0]!.rightJoinCol}</strong>
+                  </div>
+                )}
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: '10px' }}>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11.5px', color: 'var(--text-secondary)' }}>
+                    Tabel Utama (Kiri)
+                    <select
+                      value={joinLeftTable}
+                      onChange={(e) => {
+                        const nextName = e.target.value;
+                        setJoinLeftTable(nextName);
+                        const s = tableSchemas.find((t) => t.tableName === nextName);
+                        if (s?.columns[0]) setJoinLeftCol(s.columns[0].name);
+                      }}
+                      style={{ padding: '7px 8px', borderRadius: '6px', border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-muted)', color: 'var(--text-primary)', fontSize: '12px' }}
+                    >
+                      {tableSchemas.map((s) => (
+                        <option key={s.tableName} value={s.tableName}>
+                          {s.tableName} ({s.rowCount} baris)
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11.5px', color: 'var(--text-secondary)' }}>
+                    Kolom Kunci Kiri
+                    <select
+                      value={joinLeftCol}
+                      onChange={(e) => setJoinLeftCol(e.target.value)}
+                      style={{ padding: '7px 8px', borderRadius: '6px', border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-muted)', color: 'var(--text-primary)', fontSize: '12px' }}
+                    >
+                      {(leftJoinSchema?.columns ?? []).map((c) => (
+                        <option key={c.name} value={c.name}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11.5px', color: 'var(--text-secondary)' }}>
+                    Jenis Gabungan
+                    <select
+                      value={joinType}
+                      onChange={(e) => setJoinType(e.target.value as SqlJoinType)}
+                      style={{ padding: '7px 8px', borderRadius: '6px', border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-muted)', color: 'var(--text-primary)', fontSize: '12px' }}
+                    >
+                      <option value="LEFT">LEFT JOIN (Pertahankan semua baris kiri)</option>
+                      <option value="INNER">INNER JOIN (Hanya data yang cocok)</option>
+                      <option value="FULL">FULL OUTER JOIN (Semua data keduanya)</option>
+                    </select>
+                  </label>
+
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11.5px', color: 'var(--text-secondary)' }}>
+                    Tabel Pendamping (Kanan)
+                    <select
+                      value={joinRightTable}
+                      onChange={(e) => {
+                        const nextName = e.target.value;
+                        setJoinRightTable(nextName);
+                        const s = tableSchemas.find((t) => t.tableName === nextName);
+                        if (s?.columns[0]) setJoinRightCol(s.columns[0].name);
+                      }}
+                      style={{ padding: '7px 8px', borderRadius: '6px', border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-muted)', color: 'var(--text-primary)', fontSize: '12px' }}
+                    >
+                      {tableSchemas.map((s) => (
+                        <option key={s.tableName} value={s.tableName}>
+                          {s.tableName} ({s.rowCount} baris)
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11.5px', color: 'var(--text-secondary)' }}>
+                    Kolom Kunci Kanan
+                    <select
+                      value={joinRightCol}
+                      onChange={(e) => setJoinRightCol(e.target.value)}
+                      style={{ padding: '7px 8px', borderRadius: '6px', border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-muted)', color: 'var(--text-primary)', fontSize: '12px' }}
+                    >
+                      {(rightJoinSchema?.columns ?? []).map((c) => (
+                        <option key={c.name} value={c.name}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+                  <button
+                    type="button"
+                    onClick={() => setShowJoinPanel(false)}
+                    style={{
+                      padding: '6px 12px',
+                      borderRadius: '6px',
+                      border: '1px solid var(--border-strong)',
+                      backgroundColor: 'var(--bg-card)',
+                      color: 'var(--text-secondary)',
+                      fontSize: '12px',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Tutup
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isCleaningTable || joinLeftTable === joinRightTable}
+                    onClick={() => void handleExecuteVisualJoin()}
+                    style={{
+                      padding: '6px 14px',
+                      borderRadius: '6px',
+                      border: 'none',
+                      backgroundColor: accent,
+                      color: '#ffffff',
+                      fontSize: '12px',
+                      fontWeight: 600,
+                      cursor: isCleaningTable ? 'wait' : 'pointer',
+                      opacity: joinLeftTable === joinRightTable ? 0.5 : 1,
+                    }}
+                  >
+                    {isCleaningTable ? 'Menggabungkan...' : 'Gabungkan Tabel Sekarang'}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
 
         {/* White-Label Branding Drawer */}
         {showBranding && !isReadOnly && (
