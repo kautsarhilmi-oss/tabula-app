@@ -45,6 +45,13 @@ export function AppShell(): React.ReactElement {
   const [showHistoryDrawer, setShowHistoryDrawer] = useState<boolean>(false);
   const [showKeyModal, setShowKeyModal] = useState<boolean>(false);
   const [showEvalModal, setShowEvalModal] = useState<boolean>(false);
+  const [showAuditButton, setShowAuditButton] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('tabula_show_audit_btn') !== 'false';
+    } catch {
+      return true;
+    }
+  });
   const [draftKey, setDraftKey] = useState<string>(apiKeyOverride);
   const [uiTheme, setUiTheme] = useState<'light' | 'dark'>(() => {
     try {
@@ -550,77 +557,38 @@ export function AppShell(): React.ReactElement {
             )}
           </button>
 
-          <button
-            type="button"
-            onClick={() => setShowEvalModal(true)}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '5px',
-              padding: '4px 9px',
-              height: '28px',
-              borderRadius: '6px',
-              border: '1px solid var(--border-strong)',
-              backgroundColor: 'var(--bg-card)',
-              color: 'var(--text-secondary)',
-              fontSize: '11.5px',
-              fontWeight: 500,
-              cursor: 'pointer',
-            }}
-            title={
-              lang === 'en'
-                ? 'Performance, Privacy & Faithfulness Audit Panel'
-                : 'Panel Audit Performa, Keamanan Privasi & Akurasi Sistem'
-            }
-          >
-            <span>
-              {lang === 'en' ? 'System Audit' : 'Audit Sistem'}
-              {completedTurns > 0 ? ` (${completedTurns})` : ''}
-            </span>
-          </button>
+          {showAuditButton && (
+            <button
+              type="button"
+              onClick={() => setShowEvalModal(true)}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                padding: '4px 9px',
+                height: '28px',
+                borderRadius: '6px',
+                border: '1px solid var(--border-strong)',
+                backgroundColor: 'var(--bg-card)',
+                color: 'var(--text-secondary)',
+                fontSize: '11.5px',
+                fontWeight: 500,
+                cursor: 'pointer',
+              }}
+              title={
+                lang === 'en'
+                  ? 'Performance, Privacy & Faithfulness Audit Panel'
+                  : 'Panel Audit Performa, Keamanan Privasi & Akurasi Sistem'
+              }
+            >
+              <span>
+                {lang === 'en' ? 'System Audit' : 'Audit Sistem'}
+                {completedTurns > 0 ? ` (${completedTurns})` : ''}
+              </span>
+            </button>
+          )}
 
-          {/* Segmented Mode Selector */}
-          <div
-            style={{
-              display: 'inline-flex',
-              gap: '2px',
-              padding: '2px',
-              borderRadius: '6px',
-              backgroundColor: 'var(--bg-subtle)',
-              border: '1px solid var(--border-light)',
-            }}
-          >
-            {DEEPSEEK_MODELS.map((m) => {
-              const active = selectedModel === m.id;
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => setSelectedModel(m.id as DeepSeekModelOptionId)}
-                  style={{
-                    padding: '3px 8px',
-                    borderRadius: '4px',
-                    border: 'none',
-                    backgroundColor: active ? 'var(--bg-card)' : 'transparent',
-                    color: active ? 'var(--text-primary)' : 'var(--text-muted)',
-                    fontSize: '11.5px',
-                    fontWeight: active ? 600 : 500,
-                    cursor: 'pointer',
-                  }}
-                >
-                  {m.id === 'deepseek-v4-flash'
-                    ? lang === 'en'
-                      ? 'Fast'
-                      : 'Cepat'
-                    : lang === 'en'
-                      ? 'Deep'
-                      : 'Lengkap'}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* API Connection Button */}
+          {/* API Connection & Settings Button */}
           <button
             type="button"
             onClick={() => {
@@ -781,6 +749,126 @@ export function AppShell(): React.ReactElement {
               }}
               style={{ display: 'none' }}
             />
+
+            {/* Compact Preferences: Model (Default Pro) & System Audit Header Visibility */}
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '8px',
+                padding: '10px',
+                marginBottom: '12px',
+                borderRadius: '8px',
+                backgroundColor: 'var(--bg-muted)',
+                border: '1px solid var(--border-light)',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                <span style={{ fontSize: '11.5px', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                  {lang === 'en' ? 'AI Reasoning Mode' : 'Mode Analisis AI'}
+                </span>
+                <div
+                  style={{
+                    display: 'inline-flex',
+                    gap: '2px',
+                    padding: '2px',
+                    borderRadius: '6px',
+                    backgroundColor: 'var(--bg-subtle)',
+                    border: '1px solid var(--border-light)',
+                  }}
+                >
+                  {DEEPSEEK_MODELS.map((m) => {
+                    const active = selectedModel === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setSelectedModel(m.id as DeepSeekModelOptionId)}
+                        style={{
+                          padding: '3px 8px',
+                          borderRadius: '4px',
+                          border: 'none',
+                          backgroundColor: active ? 'var(--bg-card)' : 'transparent',
+                          color: active ? 'var(--text-primary)' : 'var(--text-muted)',
+                          fontSize: '11px',
+                          fontWeight: active ? 600 : 500,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {m.id === 'deepseek-v4-flash'
+                          ? lang === 'en'
+                            ? 'Fast'
+                            : 'Cepat'
+                          : lang === 'en'
+                            ? 'Pro (Default)'
+                            : 'Lengkap (Pro)'}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                <span style={{ fontSize: '11.5px', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                  {lang === 'en' ? 'System Audit Button' : 'Tombol Audit Sistem'}
+                </span>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAuditButton((prev) => {
+                        const next = !prev;
+                        try {
+                          localStorage.setItem('tabula_show_audit_btn', String(next));
+                        } catch {
+                          // ignore storage errors
+                        }
+                        return next;
+                      });
+                    }}
+                    style={{
+                      padding: '3px 9px',
+                      borderRadius: '5px',
+                      border: '1px solid var(--border-strong)',
+                      backgroundColor: showAuditButton ? 'var(--badge-blue-bg)' : 'var(--bg-card)',
+                      color: showAuditButton ? 'var(--badge-blue-text)' : 'var(--text-muted)',
+                      fontSize: '11px',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {showAuditButton
+                      ? lang === 'en'
+                        ? 'Shown'
+                        : 'Tampil'
+                      : lang === 'en'
+                        ? 'Hidden'
+                        : 'Sembunyi'}
+                  </button>
+                  {!showAuditButton && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowKeyModal(false);
+                        setShowEvalModal(true);
+                      }}
+                      style={{
+                        padding: '3px 8px',
+                        borderRadius: '5px',
+                        border: 'none',
+                        backgroundColor: '#2563eb',
+                        color: '#ffffff',
+                        fontSize: '11px',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {lang === 'en' ? 'Open' : 'Buka'}
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
 
             <div
               style={{
