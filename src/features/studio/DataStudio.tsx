@@ -10,9 +10,11 @@ import {
 } from '../../core/studio/powerQueryEngine';
 import {
   formatPValueApa,
+  runLocalDescriptiveAndNormality,
   runLocalLinearRegression,
   runLocalOneWayAnova,
   runLocalWelchTTest,
+  type DescriptiveNormalityResult,
   type LinearRegressionResult,
   type OneWayAnovaResult,
   type WelchTTestResult,
@@ -21,7 +23,7 @@ import { useLanguage } from '../LanguageProvider';
 import { useSession } from '../SessionProvider';
 
 type StudioTab = 'stats' | 'prep';
-type StatTestKind = 'ttest' | 'anova' | 'regression';
+type StatTestKind = 'descriptives' | 'ttest' | 'anova' | 'regression';
 
 export function DataStudio(): React.ReactElement {
   const { lang } = useLanguage();
@@ -51,7 +53,7 @@ export function DataStudio(): React.ReactElement {
   const [isRunningStat, setIsRunningStat] = useState<boolean>(false);
   const [statError, setStatError] = useState<string | null>(null);
   const [statResult, setStatResult] = useState<
-    WelchTTestResult | OneWayAnovaResult | LinearRegressionResult | null
+    DescriptiveNormalityResult | WelchTTestResult | OneWayAnovaResult | LinearRegressionResult | null
   >(null);
   const [predictX, setPredictX] = useState<string>('');
 
@@ -155,7 +157,15 @@ export function DataStudio(): React.ReactElement {
     setIsRunningStat(true);
     setStatError(null);
     try {
-      if (statKind === 'ttest') {
+      if (statKind === 'descriptives') {
+        const res = await runLocalDescriptiveAndNormality(
+          dbSession,
+          activeSchema.tableName,
+          numericCols.map((c) => c.name),
+          lang
+        );
+        setStatResult(res);
+      } else if (statKind === 'ttest') {
         if (!groupCol || !metricCol || !groupA || !groupB || groupA === groupB) {
           throw new Error(
             lang === 'en'
@@ -211,7 +221,7 @@ export function DataStudio(): React.ReactElement {
     } finally {
       setIsRunningStat(false);
     }
-  }, [activeSchema, dbSession, groupA, groupB, groupCol, lang, metricCol, statKind, xCol]);
+  }, [activeSchema, dbSession, groupA, groupB, groupCol, lang, metricCol, numericCols, statKind, xCol]);
 
   const handleCopyApa = useCallback(async () => {
     if (!statResult) return;
@@ -563,6 +573,11 @@ export function DataStudio(): React.ReactElement {
                 {(
                   [
                     {
+                      id: 'descriptives',
+                      idLabel: 'Deskriptif & Cek Normalitas',
+                      enLabel: 'Descriptives & Normality',
+                    },
+                    {
                       id: 'ttest',
                       idLabel: 'Uji Beda 2 Grup (Welch t-test)',
                       enLabel: "2-Group Difference (Welch's t-test)",
@@ -605,7 +620,13 @@ export function DataStudio(): React.ReactElement {
 
               {/* Parameter Grid */}
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '10px', alignItems: 'end' }}>
-                {statKind !== 'regression' ? (
+                {statKind === 'descriptives' ? (
+                  <div style={{ fontSize: '12px', color: 'var(--text-secondary)', gridColumn: 'span 2', lineHeight: 1.5 }}>
+                    {lang === 'en'
+                      ? `Will compute N, Mean, SD, Median, Q1–Q3, Skewness, Kurtosis, and Jarque-Bera Normality across ${Math.min(numericCols.length, 8)} numeric column(s).`
+                      : `Akan menghitung N, Mean, SD, Median, Min–Max, Q1–Q3, Skewness, Kurtosis, dan Uji Normalitas Jarque-Bera pada ${Math.min(numericCols.length, 8)} kolom angka.`}
+                  </div>
+                ) : statKind !== 'regression' ? (
                   <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px', color: 'var(--text-secondary)' }}>
                     {lang === 'en' ? 'Grouping Variable (Category)' : 'Variabel Kelompok (Kategori)'}
                     <select
@@ -637,26 +658,28 @@ export function DataStudio(): React.ReactElement {
                   </label>
                 )}
 
-                <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px', color: 'var(--text-secondary)' }}>
-                  {statKind === 'regression'
-                    ? lang === 'en'
-                      ? 'Dependent Variable (Y)'
-                      : 'Variabel Terikat / Target (Y)'
-                    : lang === 'en'
-                      ? 'Numeric Outcome Metric'
-                      : 'Variabel Angka yang Diuji'}
-                  <select
-                    value={metricCol}
-                    onChange={(e) => setMetricCol(e.target.value)}
-                    style={{ padding: '7px 9px', borderRadius: '6px', border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-muted)', color: 'var(--text-primary)' }}
-                  >
-                    {numericCols.map((c) => (
-                      <option key={c.name} value={c.name}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                {statKind !== 'descriptives' && (
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px', color: 'var(--text-secondary)' }}>
+                    {statKind === 'regression'
+                      ? lang === 'en'
+                        ? 'Dependent Variable (Y)'
+                        : 'Variabel Terikat / Target (Y)'
+                      : lang === 'en'
+                        ? 'Numeric Outcome Metric'
+                        : 'Variabel Angka yang Diuji'}
+                    <select
+                      value={metricCol}
+                      onChange={(e) => setMetricCol(e.target.value)}
+                      style={{ padding: '7px 9px', borderRadius: '6px', border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-muted)', color: 'var(--text-primary)' }}
+                    >
+                      {numericCols.map((c) => (
+                        <option key={c.name} value={c.name}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
 
                 {statKind === 'ttest' && activeGroupValues.length >= 2 && (
                   <>
@@ -753,13 +776,21 @@ export function DataStudio(): React.ReactElement {
                           : 'var(--badge-amber-text)',
                       }}
                     >
-                      {statResult.significant
-                        ? lang === 'en'
-                          ? 'Statistically Significant (p < .05)'
-                          : 'Signifikan Secara Statistik (p < 0,05)'
-                        : lang === 'en'
-                          ? 'Not Statistically Significant (p ≥ .05)'
-                          : 'Tidak Signifikan (p ≥ 0,05)'}
+                      {statResult.kind === 'descriptives'
+                        ? statResult.significant
+                          ? lang === 'en'
+                            ? 'All Variables Normal (Parametric OK)'
+                            : 'Semua Variabel Normal (Parametrik OK)'
+                          : lang === 'en'
+                            ? 'Some Variables Non-Normal / Skewed'
+                            : 'Sebagian Variabel Tidak Normal / Menceng'
+                        : statResult.significant
+                          ? lang === 'en'
+                            ? 'Statistically Significant (p < .05)'
+                            : 'Signifikan Secara Statistik (p < 0,05)'
+                          : lang === 'en'
+                            ? 'Not Statistically Significant (p ≥ .05)'
+                            : 'Tidak Signifikan (p ≥ 0,05)'}
                     </span>
                     <code style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
                       {statResult.apaText}
@@ -799,6 +830,58 @@ export function DataStudio(): React.ReactElement {
                 </div>
 
                 {/* Detailed Metrics Table */}
+                {statResult.kind === 'descriptives' && (
+                  <div style={{ overflowX: 'auto' }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
+                      <thead>
+                        <tr style={{ borderBottom: '1px solid var(--border-strong)', textAlign: 'left', color: 'var(--text-muted)' }}>
+                          <th style={{ padding: '7px 8px' }}>{lang === 'en' ? 'Variable' : 'Variabel'}</th>
+                          <th style={{ padding: '7px 8px' }}>N</th>
+                          <th style={{ padding: '7px 8px' }}>Mean</th>
+                          <th style={{ padding: '7px 8px' }}>SD</th>
+                          <th style={{ padding: '7px 8px' }}>Median</th>
+                          <th style={{ padding: '7px 8px' }}>Min – Max</th>
+                          <th style={{ padding: '7px 8px' }}>Skew</th>
+                          <th style={{ padding: '7px 8px' }}>JB p</th>
+                          <th style={{ padding: '7px 8px' }}>{lang === 'en' ? 'Recommendation' : 'Rekomendasi'}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {statResult.rows.map((r) => (
+                          <tr key={r.column} style={{ borderBottom: '1px solid var(--border-light)' }}>
+                            <td style={{ padding: '7px 8px', fontWeight: 600 }}>{r.column}</td>
+                            <td style={{ padding: '7px 8px' }}>{r.n}</td>
+                            <td style={{ padding: '7px 8px' }}>{r.mean.toFixed(2)}</td>
+                            <td style={{ padding: '7px 8px' }}>{r.sd.toFixed(2)}</td>
+                            <td style={{ padding: '7px 8px' }}>{r.median.toFixed(2)}</td>
+                            <td style={{ padding: '7px 8px', whiteSpace: 'nowrap' }}>
+                              {r.min.toFixed(1)} – {r.max.toFixed(1)}
+                            </td>
+                            <td style={{ padding: '7px 8px' }}>{r.skewness.toFixed(2)}</td>
+                            <td style={{ padding: '7px 8px', whiteSpace: 'nowrap' }}>
+                              {formatPValueApa(r.jbPValue)}
+                            </td>
+                            <td style={{ padding: '7px 8px' }}>
+                              <span
+                                style={{
+                                  padding: '2px 7px',
+                                  borderRadius: '999px',
+                                  fontSize: '11px',
+                                  fontWeight: 600,
+                                  backgroundColor: r.isNormal ? 'var(--badge-green-bg)' : 'var(--badge-amber-bg)',
+                                  color: r.isNormal ? 'var(--badge-green-text)' : 'var(--badge-amber-text)',
+                                }}
+                              >
+                                {r.recommendation}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
                 {statResult.kind === 'ttest' && (
                   <div style={{ overflowX: 'auto' }}>
                     <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12.5px' }}>

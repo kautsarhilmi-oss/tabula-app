@@ -11,6 +11,7 @@ import {
   parsePrepRecipeJson,
 } from './powerQueryEngine';
 import {
+  computeDescriptiveAndNormalityFromValues,
   computeOneWayAnovaFromGroups,
   computeSimpleRegressionFromPairs,
   computeWelchTTestFromSamples,
@@ -144,5 +145,27 @@ describe('Tabula Studio Engines (Stats Lab SPSS, Power Query Prep, Smart Narrati
     expect(narrative.bullets[0]).toContain('Peringatan');
     expect(narrative.bullets[1]).toContain('Jakarta');
     expect(narrative.bullets[2]).toContain('naik');
+  });
+
+  it('computes Descriptive Statistics and Jarque-Bera Normality check for normal and skewed distributions', () => {
+    const symmetricNormal = computeDescriptiveAndNormalityFromValues({
+      column: 'nilai_ujian',
+      values: [68, 71, 73, 75, 76, 77, 78, 79, 80, 81, 82, 84, 86, 89],
+      lang: 'id',
+    });
+    expect(symmetricNormal.n).toBe(14);
+    expect(symmetricNormal.isNormal).toBe(true);
+    expect(symmetricNormal.jbPValue).toBeGreaterThanOrEqual(0.05);
+    expect(symmetricNormal.recommendation).toContain('Parametrik OK');
+
+    const heavilySkewed = computeDescriptiveAndNormalityFromValues({
+      column: 'pendapatan',
+      values: [10, 11, 12, 12, 13, 14, 15, 16, 17, 18, 20, 22, 25, 450],
+      lang: 'en',
+    });
+    expect(heavilySkewed.isNormal).toBe(false);
+    expect(heavilySkewed.skewness).toBeGreaterThan(2);
+    expect(heavilySkewed.jbPValue).toBeLessThan(0.001);
+    expect(heavilySkewed.recommendation).toContain('Non-Normal');
   });
 });

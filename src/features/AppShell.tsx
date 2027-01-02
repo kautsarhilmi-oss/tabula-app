@@ -45,6 +45,11 @@ export function AppShell(): React.ReactElement {
   const [showHistoryDrawer, setShowHistoryDrawer] = useState<boolean>(false);
   const [showKeyModal, setShowKeyModal] = useState<boolean>(false);
   const [showEvalModal, setShowEvalModal] = useState<boolean>(false);
+  const [showAboutModal, setShowAboutModal] = useState<boolean>(false);
+  const [deferredInstallPrompt, setDeferredInstallPrompt] = useState<{
+    prompt: () => Promise<void>;
+    userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+  } | null>(null);
   const [showAuditButton, setShowAuditButton] = useState<boolean>(() => {
     try {
       return localStorage.getItem('tabula_show_audit_btn') !== 'false';
@@ -131,8 +136,26 @@ export function AppShell(): React.ReactElement {
         setSwUpdateReg(custom.detail);
       }
     };
+    const onBeforeInstall = (e: Event): void => {
+      e.preventDefault();
+      setDeferredInstallPrompt(
+        e as unknown as {
+          prompt: () => Promise<void>;
+          userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+        }
+      );
+    };
+    const onAppInstalled = (): void => {
+      setDeferredInstallPrompt(null);
+    };
     window.addEventListener('tabula-sw-update', onSwUpdate);
-    return () => window.removeEventListener('tabula-sw-update', onSwUpdate);
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onAppInstalled);
+    return () => {
+      window.removeEventListener('tabula-sw-update', onSwUpdate);
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onAppInstalled);
+    };
   }, []);
 
   useEffect(() => {
@@ -482,6 +505,38 @@ export function AppShell(): React.ReactElement {
             </button>
           )}
 
+          {deferredInstallPrompt && (
+            <button
+              type="button"
+              onClick={() => {
+                void deferredInstallPrompt.prompt().then(() => {
+                  setDeferredInstallPrompt(null);
+                });
+              }}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+                height: '28px',
+                padding: '0 9px',
+                borderRadius: '6px',
+                border: '1px solid #0d9488',
+                backgroundColor: 'rgba(13, 148, 136, 0.12)',
+                color: '#0d9488',
+                fontSize: '11.5px',
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+              title={
+                lang === 'en'
+                  ? 'Install Tabula as an offline-ready app on your device'
+                  : 'Instal Tabula sebagai aplikasi offline di perangkat Anda'
+              }
+            >
+              {lang === 'en' ? 'Install App' : 'Instal'}
+            </button>
+          )}
+
           {/* Compact ID / EN Language Switcher */}
           <button
             type="button"
@@ -505,6 +560,31 @@ export function AppShell(): React.ReactElement {
             title={lang === 'id' ? 'Switch to English (EN)' : 'Ganti ke Bahasa Indonesia (ID)'}
           >
             {lang === 'id' ? 'EN' : 'ID'}
+          </button>
+
+          {/* Compact About & Data Security Info Button */}
+          <button
+            type="button"
+            onClick={() => setShowAboutModal(true)}
+            aria-label={lang === 'en' ? 'About Tabula & Data Security' : 'Tentang Tabula & Keamanan Data'}
+            title={lang === 'en' ? 'About Tabula & Data Security' : 'Tentang Tabula & Keamanan Data'}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              width: '28px',
+              height: '28px',
+              padding: 0,
+              borderRadius: '6px',
+              border: '1px solid var(--border-strong)',
+              backgroundColor: 'var(--bg-card)',
+              color: 'var(--text-secondary)',
+              fontSize: '12px',
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
+          >
+            i
           </button>
 
           {/* Compact Icon-Only Light / Dark Theme Toggle Button */}
@@ -1003,6 +1083,140 @@ export function AppShell(): React.ReactElement {
           isOpen={showEvalModal}
           onClose={() => setShowEvalModal(false)}
         />
+
+        {showAboutModal && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={lang === 'en' ? 'About Tabula & Data Security' : 'Tentang Tabula & Keamanan Data'}
+            onClick={() => setShowAboutModal(false)}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              zIndex: 130,
+              backgroundColor: 'rgba(15, 23, 42, 0.45)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '16px',
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                width: 'min(520px, 100%)',
+                backgroundColor: 'var(--bg-card)',
+                border: '1px solid var(--border-strong)',
+                borderRadius: '12px',
+                padding: '20px',
+                boxShadow: '0 20px 45px rgba(15, 23, 42, 0.25)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '12px',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                <div>
+                  <div style={{ fontSize: '15px', fontWeight: 700, color: 'var(--text-primary)' }}>
+                    {lang === 'en' ? 'About Tabula & Data Security' : 'Tentang Tabula & Keamanan Data'}
+                  </div>
+                  <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+                    Tabula v2.5 · Local-First Analytics, BI, Stats Lab &amp; Data Prep
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowAboutModal(false)}
+                  aria-label="Close"
+                  style={{
+                    width: '28px',
+                    height: '28px',
+                    borderRadius: '6px',
+                    border: '1px solid var(--border-light)',
+                    backgroundColor: 'var(--bg-muted)',
+                    color: 'var(--text-secondary)',
+                    fontSize: '15px',
+                    cursor: 'pointer',
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '8px', fontSize: '12px', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+                <div style={{ padding: '10px 12px', borderRadius: '8px', backgroundColor: 'var(--bg-muted)', border: '1px solid var(--border-light)' }}>
+                  <strong style={{ color: 'var(--text-primary)' }}>
+                    1. Zero Raw-Row Exposure (UU PDP Ready)
+                  </strong>
+                  <div style={{ marginTop: '2px' }}>
+                    {lang === 'en'
+                      ? 'All CSV, Excel, Parquet, JSON, and Google Sheets rows are processed 100% locally inside your browser using DuckDB-WASM & IndexedDB. Raw rows are never stored on our servers or sent to AI models.'
+                      : 'Seluruh baris CSV, Excel, Parquet, JSON, dan Google Sheets diproses 100% lokal di browser Anda memakai DuckDB-WASM & IndexedDB. Baris data mentah tidak pernah disimpan di server atau dikirim ke model AI.'}
+                  </div>
+                </div>
+                <div style={{ padding: '10px 12px', borderRadius: '8px', backgroundColor: 'var(--bg-muted)', border: '1px solid var(--border-light)' }}>
+                  <strong style={{ color: 'var(--text-primary)' }}>
+                    2. Closed-Loop Faithfulness Verification
+                  </strong>
+                  <div style={{ marginTop: '2px' }}>
+                    {lang === 'en'
+                      ? 'Every numerical claim in AI analysis is automatically cross-checked against local DuckDB query results to prevent hallucinated numbers.'
+                      : 'Setiap angka dalam laporan AI diverifikasi ulang secara otomatis terhadap hasil kueri DuckDB lokal untuk mencegah halusinasi angka.'}
+                  </div>
+                </div>
+                <div style={{ padding: '10px 12px', borderRadius: '8px', backgroundColor: 'var(--bg-muted)', border: '1px solid var(--border-light)' }}>
+                  <strong style={{ color: 'var(--text-primary)' }}>
+                    3. Offline-First PWA (BI, SPSS Lab &amp; Power Query)
+                  </strong>
+                  <div style={{ marginTop: '2px' }}>
+                    {lang === 'en'
+                      ? 'Interactive BI Dashboards, Statistical Tests (t-test, ANOVA, Regression, Normality), and Data Prep pipelines continue running locally even without an internet connection.'
+                      : 'Dashboard BI interaktif, Lab Statistik (Deskriptif, Normalitas, t-test, ANOVA, Regresi), dan pipeline Data Prep tetap berjalan 100% lokal walau perangkat offline.'}
+                  </div>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', paddingTop: '6px', borderTop: '1px solid var(--border-light)' }}>
+                <div style={{ display: 'flex', gap: '10px', fontSize: '12px' }}>
+                  <a
+                    href="/privacy.html"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ color: '#2563eb', textDecoration: 'underline', fontWeight: 500 }}
+                  >
+                    {lang === 'en' ? 'Privacy Policy' : 'Kebijakan Privasi'}
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAboutModal(false);
+                      setShowEvalModal(true);
+                    }}
+                    style={{ border: 'none', background: 'transparent', padding: 0, color: '#0d9488', textDecoration: 'underline', fontWeight: 500, fontSize: '12px', cursor: 'pointer' }}
+                  >
+                    {lang === 'en' ? 'Open System Audit' : 'Buka Audit Sistem'}
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowAboutModal(false)}
+                  style={{
+                    padding: '6px 14px',
+                    borderRadius: '6px',
+                    border: 'none',
+                    backgroundColor: '#2563eb',
+                    color: '#ffffff',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {lang === 'en' ? 'Close' : 'Tutup'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </main>
     </div>
   );

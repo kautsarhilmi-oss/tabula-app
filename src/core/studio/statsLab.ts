@@ -548,3 +548,161 @@ export async function runLocalLinearRegression(
 
   return computeSimpleRegressionFromPairs({ xCol, yCol, pairs, lang });
 }
+
+export interface DescriptiveNormalityRow {
+  column: string;
+  n: number;
+  mean: number;
+  sd: number;
+  median: number;
+  min: number;
+  q1: number;
+  q3: number;
+  max: number;
+  skewness: number;
+  kurtosis: number;
+  jbStat: number;
+  jbPValue: number;
+  isNormal: boolean;
+  recommendation: string;
+}
+
+export interface DescriptiveNormalityResult {
+  kind: 'descriptives';
+  rows: DescriptiveNormalityRow[];
+  significant: boolean;
+  apaText: string;
+  interpretation: string;
+}
+
+function quantileSorted(sorted: number[], p: number): number {
+  if (sorted.length === 0) return 0;
+  const idx = (sorted.length - 1) * p;
+  const lo = Math.floor(idx);
+  const hi = Math.ceil(idx);
+  const w = idx - lo;
+  return sorted[lo]! * (1 - w) + sorted[hi]! * w;
+}
+
+export function computeDescriptiveAndNormalityFromValues(params: {
+  column: string;
+  values: number[];
+  lang?: StatLang;
+}): DescriptiveNormalityRow {
+  const { column, lang = 'id' } = params;
+  const valid = params.values.filter((v) => Number.isFinite(v));
+  const n = valid.length;
+  if (n < 3) {
+    throw new Error(
+      lang === 'en'
+        ? `Column "${column}" needs at least 3 valid numeric values.`
+        : `Kolom "${column}" membutuhkan minimal 3 nilai angka valid.`
+    );
+  }
+  const sorted = [...valid].sort((a, b) => a - b);
+  const mean = valid.reduce((a, b) => a + b, 0) / n;
+  let m2 = 0;
+  let m3 = 0;
+  let m4 = 0;
+  for (const v of valid) {
+    const d = v - mean;
+    const d2 = d * d;
+    m2 += d2;
+    m3 += d2 * d;
+    m4 += d2 * d2;
+  }
+  const variancePop = m2 / n;
+  const sd = Math.sqrt(m2 / (n - 1));
+  const skewness = variancePop > 0 ? m3 / n / Math.pow(variancePop, 1.5) : 0;
+  const excessKurtosis = variancePop > 0 ? m4 / n / (variancePop * variancePop) - 3 : 0;
+
+  // Jarque-Bera test statistic ~ Chi-Square(df = 2), upper tail p = exp(-JB / 2)
+  const jbStat = (n / 6) * (skewness * skewness + (excessKurtosis * excessKurtosis) / 4);
+  const jbPValue = Math.max(0, Math.min(1, Math.exp(-jbStat / 2)));
+  const isNormal = jbPValue >= 0.05 && Math.abs(skewness) <= 1.5;
+
+  const recommendation = isNormal
+    ? lang === 'en'
+      ? 'Normal (Parametric OK: t-test / ANOVA)'
+      : 'Normal (Parametrik OK: t-test / ANOVA)'
+    : lang === 'en'
+      ? 'Skewed / Non-Normal (Use Median / Robust)'
+      : 'Tidak Normal / Menceng (Gunakan Median / Non-Parametrik)';
+
+  return {
+    column,
+    n,
+    mean,
+    sd,
+    median: quantileSorted(sorted, 0.5),
+    min: sorted[0]!,
+    q1: quantileSorted(sorted, 0.25),
+    q3: quantileSorted(sorted, 0.75),
+    max: sorted[sorted.length - 1]!,
+    skewness,
+    kurtosis: excessKurtosis,
+    jbStat,
+    jbPValue,
+    isNormal,
+    recommendation,
+  };
+}
+
+export async function runLocalDescriptiveAndNormality(
+  session: DuckDBSession,
+  tableName: string,
+  numericColNames: string[],
+  lang: StatLang = 'id'
+): Promise<DescriptiveNormalityResult> {
+  const qTable = quoteIdent(tableName);
+  const targets = numericColNames.slice(0, 8);
+  if (targets.length === 0) {
+    throw new Error(
+      lang === 'en'
+        ? 'No numeric columns available for descriptive & normality analysis.'
+        : 'Tidak ada kolom numerik yang tersedia untuk statistik deskriptif & uji normalitas.'
+    );
+  }
+
+  const rows: DescriptiveNormalityRow[] = [];
+  for (const col of targets) {
+    const qCol = quoteIdent(col);
+    const arrow = await session.conn.query(`
+      SELECT TRY_CAST(${qCol} AS DOUBLE) AS val
+      FROM ${qTable}
+      WHERE TRY_CAST(${qCol} AS DOUBLE) IS NOT NULL
+      LIMIT 25000;
+    `);
+    const { rows: rawRows } = extractArrowRowsNormalized(arrow);
+    const values = rawRows.map((r) => Number(r.val)).filter((v) => Number.isFinite(v));
+    if (values.length >= 3) {
+      rows.push(computeDescriptiveAndNormalityFromValues({ column: col, values, lang }));
+    }
+  }
+
+  if (rows.length === 0) {
+    throw new Error(
+      lang === 'en'
+        ? 'Not enough valid numeric rows (>= 3) to compute normality.'
+        : 'Jumlah baris numerik valid (< 3) belum mencukupi untuk uji normalitas.'
+    );
+  }
+
+  const normalCount = rows.filter((r) => r.isNormal).length;
+  const first = rows[0]!;
+  const apaText = `Jarque-Bera (${first.column}): JB = ${first.jbStat.toFixed(2)}, ${formatPValueApa(first.jbPValue)}, Skew = ${first.skewness.toFixed(2)}, Kurt = ${first.kurtosis.toFixed(2)}`;
+
+  const interpretation =
+    lang === 'en'
+      ? `Descriptive statistics and Jarque-Bera normality checks were computed across ${rows.length} numeric variable(s). ${normalCount} of ${rows.length} variable(s) met the normality assumption (p ≥ .05). For "${first.column}" (N = ${first.n}, M = ${fmtNum(first.mean)}, SD = ${fmtNum(first.sd)}, Median = ${fmtNum(first.median)}), the distribution is ${first.isNormal ? 'consistent with normality' : 'non-normal / skewed'} (${apaText}).`
+      : `Statistik deskriptif dan uji asumsi normalitas (Jarque-Bera) telah dihitung pada ${rows.length} variabel numerik. Sebanyak ${normalCount} dari ${rows.length} variabel memenuhi asumsi distribusi normal (p ≥ 0,05). Pada "${first.column}" (N = ${first.n}, M = ${fmtNum(first.mean)}, SD = ${fmtNum(first.sd)}, Median = ${fmtNum(first.median)}), distribusi tergolong ${first.isNormal ? 'normal sehingga layak uji parametrik' : 'tidak normal / menceng sehingga disarankan melampirkan median atau uji non-parametrik'} (${apaText}).`;
+
+  return {
+    kind: 'descriptives',
+    rows,
+    significant: normalCount === rows.length,
+    apaText,
+    interpretation,
+  };
+}
+
